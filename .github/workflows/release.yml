@@ -1,0 +1,82 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Tag or branch to release from (e.g. v0.2.0)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.ref || github.ref }}
+
+      - name: Resolve version from manifest
+        id: meta
+        run: |
+          VERSION=$(grep -oE '"version"[[:space:]]*:[[:space:]]*"[^"]+"' manifest.json | head -1 | sed -E 's/.*"([^"]+)"$/\1/')
+          if [ -z "$VERSION" ]; then
+            echo "::error::Could not extract version from manifest.json"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Verify tag matches manifest (push trigger only)
+        if: github.event_name == 'push'
+        env:
+          MANIFEST_VERSION: ${{ steps.meta.outputs.version }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          REF_VERSION="${TAG_NAME#v}"
+          if [ "$REF_VERSION" != "$MANIFEST_VERSION" ]; then
+            echo "::error::Tag $TAG_NAME does not match manifest.json version $MANIFEST_VERSION"
+            exit 1
+          fi
+
+      - name: Build extension zip
+        id: build
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          mkdir -p dist
+          ZIP="dist/snapnotate-${VERSION}.zip"
+          zip -r "$ZIP" \
+            manifest.json \
+            background.js \
+            content/region-selector.js \
+            content/region-selector.css \
+            popup/popup.html \
+            popup/popup.js \
+            popup/popup.css \
+            editor/editor.html \
+            editor/editor.js \
+            editor/editor.css \
+            icons/icon-16.png \
+            icons/icon-32.png \
+            icons/icon-48.png \
+            icons/icon-128.png \
+            icons/synhex-wordmark.png
+          echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
+          ls -lh "$ZIP"
+
+      - name: Create or update GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Snapnotate ${{ steps.meta.outputs.tag }}
+          files: ${{ steps.build.outputs.zip }}
+          generate_release_notes: true
+          draft: false
+          prerelease: false
