@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="hexFill" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#5eead4"/>
+      <stop offset="60%" stop-color="#22d3ee"/>
+      <stop offset="100%" stop-color="#06b6d4"/>
+    </linearGradient>
+    <linearGradient id="lensFill" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#5eead4"/>
+      <stop offset="100%" stop-color="#06b6d4"/>
+    </linearGradient>
+  </defs>
+  <polygon points="64,6 117,36 117,92 64,122 11,92 11,36" fill="url(#hexFill)"/>
+  <polygon points="64,6 117,36 117,92 64,122 11,92 11,36" fill="none" stroke="#0f172a" stroke-width="3" stroke-linejoin="round" opacity="0.55"/>
+  <rect x="26" y="48" width="76" height="50" rx="8" fill="#ffffff"/>
+  <rect x="50" y="38" width="22" height="12" rx="3" fill="#ffffff"/>
+  <circle cx="58" cy="72" r="17" fill="#0f172a"/>
+  <circle cx="58" cy="72" r="12" fill="url(#lensFill)"/>
+  <circle cx="58" cy="72" r="5" fill="#ffffff"/>
+  <circle cx="91" cy="58" r="3" fill="#0f172a"/>
+  <g transform="translate(114 50) rotate(135)">
+    <rect x="0" y="-4.5" width="7" height="9" rx="2" fill="#ef4444" stroke="#0f172a" stroke-width="1.6" stroke-linejoin="round"/>
+    <rect x="7" y="-4.5" width="3" height="9" fill="#0f172a"/>
+    <polygon points="10,-4.5 32,-4.5 36.5,0 32,4.5 10,4.5" fill="#facc15" stroke="#0f172a" stroke-width="1.6" stroke-linejoin="round"/>
+    <polygon points="33,-2 36.5,0 33,2" fill="#0f172a"/>
+  </g>
+</svg>
