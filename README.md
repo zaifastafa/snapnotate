@@ -2,7 +2,7 @@
   <img src="docs/screenshots/banner.png" alt="Snapnotate" width="100%">
 
   <p>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2dd4bf" alt="MIT License"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2dd4bf.svg" alt="MIT License"></a>
     <img src="https://img.shields.io/badge/Chrome-Manifest%20V3-2dd4bf?logo=googlechrome&logoColor=white" alt="Chrome MV3">
     <img src="https://img.shields.io/badge/captures-stay%20local-2dd4bf" alt="Captures stay local">
   </p>
