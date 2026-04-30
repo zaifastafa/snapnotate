@@ -161,6 +161,16 @@ input[type="number"] {
   font: inherit;
 }
 .row button:hover { background: #15263c; border-color: #28425d; }
+.row button.danger {
+  color: #fda4a4;
+  border-color: #4a1d1d;
+  background: rgba(239, 68, 68, 0.08);
+}
+.row button.danger:hover {
+  color: #fff;
+  background: #ef4444;
+  border-color: #ef4444;
+}
 .row button.primary {
   background: linear-gradient(135deg, var(--brand-from), var(--brand-to));
   border-color: transparent;

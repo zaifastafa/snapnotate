@@ -31,6 +31,20 @@ async function idbGet(key) {
   }
 }
 
+async function idbDelete(key) {
+  const db = await openDb();
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).delete(key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
 const state = {
   image: null,
   shapes: [],
@@ -568,6 +582,7 @@ function bindUI() {
 
   document.getElementById('export').addEventListener('click', exportPng);
   document.getElementById('copy').addEventListener('click', copyToClipboard);
+  document.getElementById('discard').addEventListener('click', discardCapture);
 
   document.getElementById('cropApply').addEventListener('click', applyCrop);
   document.getElementById('cropCancel').addEventListener('click', cancelCrop);
@@ -769,6 +784,7 @@ function exportPng() {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1500);
+    idbDelete(IDB_KEY).then(() => flashMeta('Saved. Capture cleared from local storage.')).catch(() => {});
   }, 'image/png');
 }
 
@@ -778,10 +794,17 @@ async function copyToClipboard() {
   if (!blob) return;
   try {
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-    flashMeta('Copied to clipboard.');
+    try { await idbDelete(IDB_KEY); } catch (_) {}
+    flashMeta('Copied. Capture cleared from local storage.');
   } catch (e) {
     flashMeta('Copy failed: ' + (e.message || e));
   }
+}
+
+async function discardCapture() {
+  if (!confirm('Discard this capture? It will be removed from local storage and the tab will close.')) return;
+  try { await idbDelete(IDB_KEY); } catch (_) {}
+  window.close();
 }
 
 function bakeFinal() {
