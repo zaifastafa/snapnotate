@@ -1,0 +1,15 @@
+# build artifacts
+dist/
+
+# scratch
+tasks/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# editor
+.vscode/
+.idea/
+*.swp
+*.swo
