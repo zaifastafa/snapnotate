@@ -32,6 +32,40 @@ async function idbPut(key, value) {
   }
 }
 
+// Deletes the stored capture only if it belongs to the given editor tab. The read and the
+// delete share one transaction, so a newer capture owned by another tab is never removed.
+async function idbDeleteIfOwnedBy(tabId) {
+  const db = await openDb();
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      const store = tx.objectStore(IDB_STORE);
+      const req = store.get(IDB_KEY);
+      req.onsuccess = () => { if (req.result && req.result.tabId === tabId) store.delete(IDB_KEY); };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+/* ---------- Capture cleanup ---------- */
+
+// A capture lives only as long as its editor tab. Reloading the tab keeps it; closing it deletes it.
+chrome.tabs.onRemoved.addListener((tabId) => {
+  idbDeleteIfOwnedBy(tabId).catch(e => console.error('snapnotate cleanup failed', e));
+});
+
+// An editor tab open when the browser quit never fires onRemoved, so leftovers go at startup.
+chrome.runtime.onStartup.addListener(async () => {
+  const db = await openDb().catch(() => null);
+  if (!db) return;
+  const tx = db.transaction(IDB_STORE, 'readwrite');
+  tx.objectStore(IDB_STORE).delete(IDB_KEY);
+  tx.oncomplete = tx.onerror = () => db.close();
+});
+
 /* ---------- Restricted pages ---------- */
 
 const RESTRICTED_MESSAGE = 'Chrome does not allow extensions to capture this page. Open a regular website and try again.';

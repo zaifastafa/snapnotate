@@ -122,11 +122,38 @@ async function init() {
     showEmpty();
     return;
   }
+  claimCapture(data.ts);
   try {
     await loadImageBlob(data.blob);
   } catch (_) {
     showEmpty('Could not load the capture', 'The saved screenshot is damaged. Take it again, or paste an image here.', true);
   }
+}
+
+async function currentTabId() {
+  try {
+    const tab = await chrome.tabs.getCurrent();
+    return tab ? tab.id : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+// Marks the stored capture as owned by this tab, so the background deletes it when the tab
+// closes. The capture is only updated if it is still the same one (matched by timestamp).
+async function claimCapture(ts) {
+  const tabId = await currentTabId();
+  if (tabId == null) return;
+  try {
+    await idbRequest('readwrite', store => {
+      const req = store.get(IDB_KEY);
+      req.onsuccess = () => {
+        const r = req.result;
+        if (r && r.ts === ts && r.tabId !== tabId) store.put({ ...r, tabId }, IDB_KEY);
+      };
+      return req;
+    });
+  } catch (_) {}
 }
 
 function errorText(e) {
@@ -1366,7 +1393,8 @@ async function openExternalImage(file) {
     state.redo = [];
     state.version = state.savedVersion = 0;
     updateChrome();
-    idbPut(IDB_KEY, { blob: file, ts: Date.now() }).catch(() => {});
+    const tabId = await currentTabId();
+    idbPut(IDB_KEY, { blob: file, ts: Date.now(), tabId }).catch(() => {});
   } catch (_) {
     toast('Could not open that image.', { error: true });
   }
