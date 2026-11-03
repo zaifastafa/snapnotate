@@ -368,21 +368,42 @@ function drawRedaction(c, s) {
     c.drawImage(small, x, y, small.width * block, small.height * block);
     return;
   }
-  const pad = strength * 2;
-  const sx = Math.max(0, x - pad);
-  const sy = Math.max(0, y - pad);
-  const sw = w + pad * 2;
-  const sh = h + pad * 2;
+  const pad = Math.ceil(strength * 2);
+  const ox = Math.floor(x) - pad;
+  const oy = Math.floor(y) - pad;
+  const sw = Math.ceil(w) + pad * 2;
+  const sh = Math.ceil(h) + pad * 2;
+  // The blur source must be opaque past the image edges. Transparent pixels there make the
+  // blurred layer fade out at a border and let the sharp original show through.
+  const src = document.createElement('canvas');
+  src.width = sw;
+  src.height = sh;
+  const sctx = src.getContext('2d');
+  sctx.fillStyle = averageColor(x, y, w, h);
+  sctx.fillRect(0, 0, sw, sh);
+  sctx.drawImage(state.image, -ox, -oy);
   const off = document.createElement('canvas');
   off.width = sw;
   off.height = sh;
   const octx = off.getContext('2d');
   octx.filter = `blur(${strength}px)`;
-  octx.drawImage(state.image, sx, sy, sw, sh, 0, 0, sw, sh);
+  octx.drawImage(src, 0, 0);
   c.beginPath();
   c.rect(x, y, w, h);
   c.clip();
-  c.drawImage(off, sx, sy);
+  c.fillStyle = sctx.fillStyle;
+  c.fillRect(x, y, w, h);
+  c.drawImage(off, ox, oy);
+}
+
+function averageColor(x, y, w, h) {
+  const one = document.createElement('canvas');
+  one.width = one.height = 1;
+  const octx = one.getContext('2d');
+  octx.imageSmoothingQuality = 'high';
+  octx.drawImage(state.image, x, y, w, h, 0, 0, 1, 1);
+  const [r, g, b] = octx.getImageData(0, 0, 1, 1).data;
+  return `rgb(${r}, ${g}, ${b})`;
 }
 
 function screenPx() {
