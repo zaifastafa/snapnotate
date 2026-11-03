@@ -1,215 +1,262 @@
-const STORAGE_KEY = 'snapnotate.captured';
+'use strict';
+
+/* ---------- Storage ---------- */
+
 const IDB_NAME = 'snapnotate';
 const IDB_VERSION = 1;
 const IDB_STORE = 'captures';
 const IDB_KEY = 'current';
+const PREFS_KEY = 'snapnotate.prefs';
 
 function openDb() {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(IDB_NAME, IDB_VERSION);
     req.onupgradeneeded = () => {
-      if (!req.result.objectStoreNames.contains(IDB_STORE)) {
-        req.result.createObjectStore(IDB_STORE);
-      }
+      if (!req.result.objectStoreNames.contains(IDB_STORE)) req.result.createObjectStore(IDB_STORE);
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
 }
 
-async function idbGet(key) {
+async function idbRequest(mode, fn) {
   const db = await openDb();
   try {
     return await new Promise((resolve, reject) => {
-      const tx = db.transaction(IDB_STORE, 'readonly');
-      const req = tx.objectStore(IDB_STORE).get(key);
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
+      const tx = db.transaction(IDB_STORE, mode);
+      const req = fn(tx.objectStore(IDB_STORE));
+      tx.oncomplete = () => resolve(req.result);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
     });
   } finally {
     db.close();
   }
 }
 
-async function idbDelete(key) {
-  const db = await openDb();
+const idbGet = (key) => idbRequest('readonly', store => store.get(key));
+const idbPut = (key, value) => idbRequest('readwrite', store => store.put(value, key));
+const idbDelete = (key) => idbRequest('readwrite', store => store.delete(key));
+
+const DEFAULT_PREFS = { color: '#ef4444', width: 4, fontSize: 22, blurAmt: 12, blurMode: 'pixelate', fill: false };
+
+function loadPrefs() {
   try {
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction(IDB_STORE, 'readwrite');
-      tx.objectStore(IDB_STORE).delete(key);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-  } finally {
-    db.close();
+    const saved = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
+    return { ...DEFAULT_PREFS, ...saved };
+  } catch (_) {
+    return { ...DEFAULT_PREFS };
   }
 }
+
+function savePrefs() {
+  try { localStorage.setItem(PREFS_KEY, JSON.stringify(state.prefs)); } catch (_) {}
+}
+
+/* ---------- State ---------- */
 
 const state = {
   image: null,
   shapes: [],
   history: [],
   redo: [],
+  version: 0,
+  savedVersion: 0,
   active: null,
+  selected: null,
   tool: 'select',
-  color: '#ef4444',
-  width: 4,
-  fontSize: 22,
-  blurAmt: 12,
-  fitScale: 1,
-  zoom: 1,
-  baseScale: 1,
+  prefs: loadPrefs(),
+  scale: 1,
+  fitMode: 'auto',
   cropRect: null,
   textPending: null
 };
 
-let dragShape = null;
-let dragLast = null;
-let dragTotal = null;
+const MIN_SCALE = 0.05;
+const MAX_SCALE = 8;
+const STAGE_PAD_X = 80;
+const STAGE_PAD_Y = 144;
+const TEXT_FONT_FAMILY = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif';
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+
+const TOOL_KEYS = { v: 'select', p: 'pen', h: 'highlighter', l: 'line', a: 'arrow', r: 'rect', o: 'ellipse', t: 'text', b: 'blur', c: 'crop' };
+const TOOL_KIND = { pen: 'stroke', highlighter: 'stroke', line: 'stroke', arrow: 'stroke', rect: 'shape', ellipse: 'shape', text: 'text', blur: 'blur' };
+// Option name -> property name on a shape (and on the pending text editor).
+const SHAPE_KEY = { color: 'color', width: 'width', fontSize: 'size', blurAmt: 'radius', blurMode: 'mode', fill: 'fill' };
+
+const $ = (id) => document.getElementById(id);
+const canvas = $('canvas');
+const ctx = canvas.getContext('2d');
+const area = $('canvasArea');
+const textInput = $('textInput');
+const optionsBar = $('optionsBar');
+const cropBar = $('cropBar');
 const measureCtx = document.createElement('canvas').getContext('2d');
 
-const MIN_ZOOM = 0.1;
-const MAX_ZOOM = 8;
-
-const canvas = document.getElementById('canvas');
-const ctx = canvas.getContext('2d');
-const meta = document.getElementById('meta');
-const cropBar = document.getElementById('cropBar');
-const textInput = document.getElementById('textInput');
-const TEXT_FONT_FAMILY = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+let pointer = null; // the in-progress pointer interaction
+let spaceHeld = false;
+let renderQueued = false;
+let pendingStyle = null;
+let skipUnloadWarning = false;
 
 init();
 
+/* ---------- Boot ---------- */
+
 async function init() {
-  applyToolUI('select');
+  bindUI();
+  applyPlatformKeys();
+  setTool('select');
   let data;
   try {
     data = await idbGet(IDB_KEY);
   } catch (e) {
-    showFatal(`Could not read capture from storage: ${e && e.message || e}`);
+    showEmpty('Could not open the capture', `The browser blocked access to local storage (${errorText(e)}). Take the screenshot again, or paste an image here.`, true);
     return;
   }
   if (data && data.error) {
-    showFatal(data.error);
+    showEmpty('Capture failed', `${data.error} You can try again from the Snapnotate button, or paste an image here.`, true);
     return;
   }
   if (!data || !data.blob) {
-    showFatal('No capture found. Open the popup and grab a screenshot first.');
+    showEmpty();
     return;
   }
-  bindUI();
-  const url = URL.createObjectURL(data.blob);
-  const img = new Image();
-  img.onload = () => {
-    URL.revokeObjectURL(url);
-    state.image = img;
-    layoutCanvas();
-    render();
-    updateMeta();
-  };
-  img.onerror = () => {
-    URL.revokeObjectURL(url);
-    showFatal('Failed to load capture.');
-  };
-  img.src = url;
+  try {
+    await loadImageBlob(data.blob);
+  } catch (_) {
+    showEmpty('Could not load the capture', 'The saved screenshot is damaged. Take it again, or paste an image here.', true);
+  }
 }
 
-function showFatal(message) {
-  while (document.body.firstChild) document.body.removeChild(document.body.firstChild);
-  const div = document.createElement('div');
-  div.style.cssText = 'padding:40px;font:16px system-ui;color:#cbd5e1';
-  div.textContent = message;
-  document.body.appendChild(div);
+function errorText(e) {
+  return (e && e.message) || String(e);
 }
+
+function showEmpty(title, text, isError) {
+  document.body.classList.add('is-empty');
+  const empty = $('empty');
+  if (title) $('emptyTitle').textContent = title;
+  if (text) $('emptyText').textContent = text;
+  empty.classList.toggle('is-error', !!isError);
+  empty.querySelector('use').setAttribute('href', isError ? '#i-alert' : '#i-image');
+  empty.hidden = false;
+}
+
+function loadImageBlob(blob) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      state.image = img;
+      document.body.classList.remove('is-empty');
+      $('empty').hidden = true;
+      layoutCanvas();
+      render();
+      updateChrome();
+      resolve();
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('Image could not be decoded'));
+    };
+    img.src = url;
+  });
+}
+
+/* ---------- Layout and zoom ---------- */
 
 function layoutCanvas() {
   canvas.width = state.image.naturalWidth;
   canvas.height = state.image.naturalHeight;
-  fitCanvas();
+  state.fitMode = 'auto';
+  fitToStage();
 }
 
-function fitCanvas() {
-  const area = document.getElementById('canvasArea').getBoundingClientRect();
-  const padding = 48;
-  const maxW = area.width - padding;
-  const maxH = area.height - padding;
-  state.fitScale = Math.min(1, maxW / canvas.width, maxH / canvas.height);
-  applyScale();
+function stageSpace() {
+  return {
+    w: Math.max(50, area.clientWidth - STAGE_PAD_X),
+    h: Math.max(50, area.clientHeight - STAGE_PAD_Y)
+  };
 }
 
-function applyScale() {
-  state.baseScale = state.fitScale * state.zoom;
-  canvas.style.width = Math.round(canvas.width * state.baseScale) + 'px';
-  canvas.style.height = Math.round(canvas.height * state.baseScale) + 'px';
+function fitToStage() {
+  const { w, h } = stageSpace();
+  const whole = Math.min(1, w / canvas.width, h / canvas.height);
+  let next = whole;
+  // Tall full-page captures shrink to a sliver when fit whole; fit their width and scroll instead.
+  if (state.fitMode === 'auto' && canvas.width * whole < w * 0.5) next = Math.min(1, w / canvas.width);
+  applyScale(next);
+  area.scrollTop = 0;
 }
 
-function updateMeta() {
-  meta.textContent = `${canvas.width} x ${canvas.height} px - ${(state.baseScale * 100).toFixed(0)}% view`;
+function applyScale(next) {
+  state.scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, next));
+  canvas.style.width = Math.round(canvas.width * state.scale) + 'px';
+  canvas.style.height = Math.round(canvas.height * state.scale) + 'px';
+  if (state.textPending) updateTextOverlay();
+  updateChrome();
 }
 
-const ANNOTATION_TOOLS = new Set(['pen', 'highlighter', 'line', 'arrow', 'rect', 'rect-fill', 'ellipse', 'ellipse-fill', 'text', 'blur']);
-
-function isAnnotationTool(tool) {
-  return ANNOTATION_TOOLS.has(tool);
-}
-
-function adjustToolSize(dir) {
-  if (state.tool === 'text') {
-    const next = Math.max(8, Math.min(160, state.fontSize + dir * 2));
-    state.fontSize = next;
-    document.getElementById('fontSize').value = next;
-    if (!textInput.hidden) updateTextOverlay();
-    flashMeta(`Font size: ${next}`);
-  } else if (state.tool === 'blur') {
-    const next = Math.max(2, Math.min(40, state.blurAmt + dir));
-    state.blurAmt = next;
-    document.getElementById('blurAmt').value = next;
-    document.getElementById('blurVal').textContent = next;
-    flashMeta(`Blur: ${next}`);
-  } else {
-    const next = Math.max(1, Math.min(40, state.width + dir));
-    state.width = next;
-    document.getElementById('width').value = next;
-    document.getElementById('widthVal').textContent = next;
-    flashMeta(`Width: ${next}`);
-  }
-}
-
-function setZoom(nextZoom, anchorClientX, anchorClientY) {
-  const area = document.getElementById('canvasArea');
-  const prevScale = state.baseScale;
-  const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom));
-  if (clamped === state.zoom) return;
-
+function setScale(next, anchorX, anchorY) {
+  if (!state.image) return;
+  const prev = state.scale;
+  const clamped = Math.max(MIN_SCALE, Math.min(MAX_SCALE, next));
+  if (Math.abs(clamped - prev) < 1e-6) return;
   const rect = canvas.getBoundingClientRect();
-  const cx = anchorClientX != null ? anchorClientX : rect.left + rect.width / 2;
-  const cy = anchorClientY != null ? anchorClientY : rect.top + rect.height / 2;
-  const imgX = (cx - rect.left) / prevScale;
-  const imgY = (cy - rect.top) / prevScale;
+  const areaRect = area.getBoundingClientRect();
+  const cx = anchorX != null ? anchorX : areaRect.left + areaRect.width / 2;
+  const cy = anchorY != null ? anchorY : areaRect.top + areaRect.height / 2;
+  const imgX = (cx - rect.left) / prev;
+  const imgY = (cy - rect.top) / prev;
+  state.fitMode = null;
+  applyScale(clamped);
+  const after = canvas.getBoundingClientRect();
+  area.scrollLeft += after.left + imgX * state.scale - cx;
+  area.scrollTop += after.top + imgY * state.scale - cy;
+  render();
+}
 
-  state.zoom = clamped;
-  applyScale();
+function zoomStep(dir) {
+  const steps = [0.05, 0.1, 0.15, 0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8];
+  const cur = state.scale;
+  const next = dir > 0 ? steps.find(s => s > cur + 1e-3) : [...steps].reverse().find(s => s < cur - 1e-3);
+  if (next) setScale(next);
+}
 
-  const newRect = canvas.getBoundingClientRect();
-  const newCx = newRect.left + imgX * state.baseScale;
-  const newCy = newRect.top + imgY * state.baseScale;
-  area.scrollLeft += newCx - cx;
-  area.scrollTop += newCy - cy;
+function zoomFit() {
+  if (!state.image) return;
+  state.fitMode = 'whole';
+  fitToStage();
+  render();
+}
 
-  updateMeta();
+function zoomActual() {
+  setScale(1);
+}
+
+/* ---------- Rendering ---------- */
+
+function renderSoon() {
+  if (renderQueued) return;
+  renderQueued = true;
+  requestAnimationFrame(() => { renderQueued = false; render(); });
 }
 
 function render() {
+  if (!state.image) return;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(state.image, 0, 0);
-  drawAllShapes(ctx);
+  drawAllShapes(ctx, state.textPending && state.textPending.editing);
   if (state.active) drawShape(ctx, state.active);
+  if (state.selected && state.tool === 'select') drawSelection(state.selected);
   if (state.cropRect) drawCropOverlay();
 }
 
-function drawAllShapes(c) {
-  for (const s of state.shapes) if (s.type !== 'text') drawShape(c, s);
-  for (const s of state.shapes) if (s.type === 'text') drawShape(c, s);
+function drawAllShapes(c, skip) {
+  for (const s of state.shapes) if (s.type !== 'text' && s !== skip) drawShape(c, s);
+  for (const s of state.shapes) if (s.type === 'text' && s !== skip) drawShape(c, s);
 }
 
 function drawShape(c, s) {
@@ -243,36 +290,45 @@ function drawShape(c, s) {
     if (s.fill) c.fill();
     else c.stroke();
   } else if (s.type === 'text') {
-    c.font = `${s.size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+    c.font = `${s.size}px ${TEXT_FONT_FAMILY}`;
     c.textBaseline = 'top';
-    const lines = String(s.text).split('\n');
     let y = s.y;
-    for (const ln of lines) {
+    for (const ln of String(s.text).split('\n')) {
       c.fillText(ln, s.x, y);
       y += s.size * 1.2;
     }
   } else if (s.type === 'blur') {
-    drawBlurRegion(c, s);
+    drawRedaction(c, s);
   }
   c.restore();
 }
 
+// Quadratic curves through stroke midpoints give smooth freehand lines without extra points.
 function strokePath(c, pts) {
   if (!pts.length) return;
   c.beginPath();
   c.moveTo(pts[0].x, pts[0].y);
-  for (let i = 1; i < pts.length; i++) c.lineTo(pts[i].x, pts[i].y);
+  if (pts.length < 3) {
+    for (let i = 1; i < pts.length; i++) c.lineTo(pts[i].x, pts[i].y);
+  } else {
+    for (let i = 1; i < pts.length - 1; i++) {
+      const mx = (pts[i].x + pts[i + 1].x) / 2;
+      const my = (pts[i].y + pts[i + 1].y) / 2;
+      c.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+    }
+    const last = pts[pts.length - 1];
+    c.lineTo(last.x, last.y);
+  }
   c.stroke();
 }
 
 function drawArrow(c, x1, y1, x2, y2, w) {
-  const dx = x2 - x1, dy = y2 - y1;
-  const len = Math.hypot(dx, dy);
+  const len = Math.hypot(x2 - x1, y2 - y1);
   if (len < 1) return;
-  const head = Math.max(12, w * 3.5);
-  const angle = Math.atan2(dy, dx);
-  const bx = x2 - head * Math.cos(angle);
-  const by = y2 - head * Math.sin(angle);
+  const head = Math.min(Math.max(12, w * 3.5), len);
+  const angle = Math.atan2(y2 - y1, x2 - x1);
+  const bx = x2 - head * 0.8 * Math.cos(angle);
+  const by = y2 - head * 0.8 * Math.sin(angle);
   c.beginPath();
   c.moveTo(x1, y1);
   c.lineTo(bx, by);
@@ -286,244 +342,188 @@ function drawArrow(c, x1, y1, x2, y2, w) {
 }
 
 function norm(s) {
-  let x = s.x, y = s.y, w = s.w, h = s.h;
+  let { x, y, w, h } = s;
   if (w < 0) { x += w; w = -w; }
   if (h < 0) { y += h; h = -h; }
   return { x, y, w, h };
 }
 
-function drawBlurRegion(c, s) {
+function drawRedaction(c, s) {
   const { x, y, w, h } = norm(s);
   if (w < 2 || h < 2) return;
-  const off = document.createElement('canvas');
-  const pad = (s.radius || 12) * 2;
-  off.width = w + pad * 2;
-  off.height = h + pad * 2;
-  const octx = off.getContext('2d');
-  octx.filter = `blur(${s.radius || 12}px)`;
+  const strength = s.radius || 12;
+  if (s.mode === 'pixelate') {
+    const block = Math.max(3, Math.round(strength * 1.25));
+    const small = document.createElement('canvas');
+    small.width = Math.max(1, Math.ceil(w / block));
+    small.height = Math.max(1, Math.ceil(h / block));
+    const sctx = small.getContext('2d');
+    // High quality makes the downscale average each block instead of sampling a few pixels.
+    sctx.imageSmoothingQuality = 'high';
+    sctx.drawImage(state.image, x, y, w, h, 0, 0, small.width, small.height);
+    c.imageSmoothingEnabled = false;
+    c.beginPath();
+    c.rect(x, y, w, h);
+    c.clip();
+    c.drawImage(small, x, y, small.width * block, small.height * block);
+    return;
+  }
+  const pad = strength * 2;
   const sx = Math.max(0, x - pad);
   const sy = Math.max(0, y - pad);
   const sw = w + pad * 2;
   const sh = h + pad * 2;
+  const off = document.createElement('canvas');
+  off.width = sw;
+  off.height = sh;
+  const octx = off.getContext('2d');
+  octx.filter = `blur(${strength}px)`;
   octx.drawImage(state.image, sx, sy, sw, sh, 0, 0, sw, sh);
-  c.save();
   c.beginPath();
   c.rect(x, y, w, h);
   c.clip();
   c.drawImage(off, sx, sy);
-  c.restore();
+}
+
+function screenPx() {
+  return 1 / Math.max(state.scale, 0.0001);
+}
+
+function drawSelection(s) {
+  const b = shapeBounds(s);
+  const px = screenPx();
+  const pad = 5 * px;
+  ctx.save();
+  ctx.lineWidth = 1.5 * px;
+  ctx.strokeStyle = '#ffffff';
+  ctx.strokeRect(b.x - pad, b.y - pad, b.w + pad * 2, b.h + pad * 2);
+  ctx.strokeStyle = '#14b8a6';
+  ctx.setLineDash([5 * px, 4 * px]);
+  ctx.strokeRect(b.x - pad, b.y - pad, b.w + pad * 2, b.h + pad * 2);
+  ctx.restore();
 }
 
 function drawCropOverlay() {
   const { x, y, w, h } = norm(state.cropRect);
+  const px = screenPx();
   ctx.save();
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+  ctx.fillStyle = 'rgba(8, 10, 12, 0.55)';
   ctx.beginPath();
   ctx.rect(0, 0, canvas.width, canvas.height);
   if (w > 0 && h > 0) ctx.rect(x, y, w, h);
   ctx.fill('evenodd');
   if (w > 0 && h > 0) {
-    const px = 1 / Math.max(state.baseScale, 0.0001);
-    ctx.strokeStyle = '#2dd4bf';
-    ctx.lineWidth = 2 * px;
-    ctx.setLineDash([6 * px, 4 * px]);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.lineWidth = px;
+    ctx.beginPath();
+    for (let i = 1; i < 3; i++) {
+      ctx.moveTo(x + (w * i) / 3, y);
+      ctx.lineTo(x + (w * i) / 3, y + h);
+      ctx.moveTo(x, y + (h * i) / 3);
+      ctx.lineTo(x + w, y + (h * i) / 3);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.5 * px;
     ctx.strokeRect(x, y, w, h);
-    ctx.setLineDash([]);
-    ctx.fillStyle = '#5eead4';
-    const handle = 6 * px;
-    const corners = [[x, y], [x + w, y], [x, y + h], [x + w, y + h]];
-    for (const [hx, hy] of corners) ctx.fillRect(hx - handle / 2, hy - handle / 2, handle, handle);
-    const label = `${Math.round(w)} x ${Math.round(h)}`;
-    const fontPx = 12 * px;
-    ctx.font = `${fontPx}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-    const metrics = ctx.measureText(label);
-    const padX = 6 * px, padY = 4 * px;
-    const lw = metrics.width + padX * 2;
-    const lh = fontPx + padY * 2;
-    let lx = x + w + 8 * px;
-    let ly = y + h + 8 * px;
-    if (lx + lw > canvas.width) lx = x + w - lw;
-    if (ly + lh > canvas.height) ly = y + h - lh - 8 * px;
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
-    ctx.fillRect(lx, ly, lw, lh);
-    ctx.fillStyle = '#fff';
-    ctx.textBaseline = 'top';
-    ctx.fillText(label, lx + padX, ly + padY);
+    const len = Math.min(18 * px, w / 2, h / 2);
+    ctx.lineWidth = 4 * px;
+    ctx.lineCap = 'square';
+    ctx.beginPath();
+    for (const [cx, cy, dx, dy] of [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1]]) {
+      ctx.moveTo(cx + dx * len, cy);
+      ctx.lineTo(cx, cy);
+      ctx.lineTo(cx, cy + dy * len);
+    }
+    ctx.stroke();
   }
   ctx.restore();
 }
 
+/* ---------- Geometry ---------- */
+
 function getPos(e) {
   const r = canvas.getBoundingClientRect();
-  return {
-    x: (e.clientX - r.left) / state.baseScale,
-    y: (e.clientY - r.top) / state.baseScale
-  };
+  return { x: (e.clientX - r.left) / state.scale, y: (e.clientY - r.top) / state.scale };
 }
 
 function clampToCanvas(p) {
-  return {
-    x: Math.max(0, Math.min(canvas.width, p.x)),
-    y: Math.max(0, Math.min(canvas.height, p.y))
-  };
+  return { x: Math.max(0, Math.min(canvas.width, p.x)), y: Math.max(0, Math.min(canvas.height, p.y)) };
 }
 
-let drawing = false;
-let cropDragging = false;
-
-canvas.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0) return;
-  if (state.tool === 'crop') return;
-  if (state.tool === 'select') {
-    const p = getPos(e);
-    const s = hitTestShape(p);
-    if (!s) return;
-    drawing = true;
-    canvas.setPointerCapture(e.pointerId);
-    dragShape = s;
-    dragLast = { x: p.x, y: p.y };
-    dragTotal = { dx: 0, dy: 0 };
-    canvas.style.cursor = 'grabbing';
-    return;
-  }
-  if (state.tool === 'text') {
-    openTextInput(e);
-    return;
-  }
-  drawing = true;
-  canvas.setPointerCapture(e.pointerId);
-  const p = getPos(e);
-  if (state.tool === 'pen' || state.tool === 'highlighter') {
-    state.active = { type: state.tool, color: state.color, width: state.width, points: [p] };
-  } else if (state.tool === 'line' || state.tool === 'arrow') {
-    state.active = { type: state.tool, color: state.color, width: state.width, x1: p.x, y1: p.y, x2: p.x, y2: p.y };
-  } else if (state.tool === 'rect' || state.tool === 'rect-fill') {
-    state.active = { type: 'rect', color: state.color, width: state.width, x: p.x, y: p.y, w: 0, h: 0, fill: state.tool === 'rect-fill' };
-  } else if (state.tool === 'ellipse' || state.tool === 'ellipse-fill') {
-    state.active = { type: 'ellipse', color: state.color, width: state.width, x: p.x, y: p.y, w: 0, h: 0, fill: state.tool === 'ellipse-fill' };
-  } else if (state.tool === 'blur') {
-    state.active = { type: 'blur', color: '#000', width: 1, x: p.x, y: p.y, w: 0, h: 0, radius: state.blurAmt };
-  }
-});
-
-canvas.addEventListener('pointermove', (e) => {
-  if (!drawing && state.tool === 'select') {
-    const p = getPos(e);
-    const hit = hitTestShape(p);
-    canvas.style.cursor = hit ? 'grab' : '';
-    return;
-  }
-  if (!drawing) return;
-  const p = getPos(e);
-  if (dragShape) {
-    const dx = p.x - dragLast.x;
-    const dy = p.y - dragLast.y;
-    dragLast = { x: p.x, y: p.y };
-    dragTotal.dx += dx;
-    dragTotal.dy += dy;
-    translateShape(dragShape, dx, dy);
-    render();
-    return;
-  }
-  const a = state.active;
-  if (!a) return;
-  if (a.type === 'pen' || a.type === 'highlighter') a.points.push(p);
-  else if (a.type === 'line' || a.type === 'arrow') { a.x2 = p.x; a.y2 = p.y; }
-  else if (a.type === 'rect' || a.type === 'ellipse' || a.type === 'blur') { a.w = p.x - a.x; a.h = p.y - a.y; }
-  render();
-});
-
-canvas.addEventListener('pointerup', () => {
-  if (!drawing) return;
-  drawing = false;
-  if (dragShape) {
-    if (dragTotal.dx !== 0 || dragTotal.dy !== 0) {
-      state.history.push({
-        kind: 'move',
-        shape: dragShape,
-        dx: dragTotal.dx,
-        dy: dragTotal.dy
-      });
-      state.redo = [];
-    }
-    dragShape = null;
-    dragLast = null;
-    dragTotal = null;
-    canvas.style.cursor = '';
-    render();
-    return;
-  }
-  const a = state.active;
-  if (!a) return;
-  let drop = false;
-  if (a.type === 'rect' || a.type === 'ellipse' || a.type === 'blur') {
-    if (Math.abs(a.w) < 2 || Math.abs(a.h) < 2) drop = true;
-  } else if (a.type === 'line' || a.type === 'arrow') {
-    if (Math.hypot(a.x2 - a.x1, a.y2 - a.y1) < 2) drop = true;
-  } else if (a.type === 'pen' || a.type === 'highlighter') {
-    if (a.points.length < 2) drop = true;
-  }
-  if (!drop) {
-    addShape(a);
-  }
-  state.active = null;
-  render();
-});
-
-function addShape(s) {
-  state.shapes.push(s);
-  state.history.push({ kind: 'add', shape: s });
-  state.redo = [];
+function insideCanvas(p) {
+  return p.x >= 0 && p.y >= 0 && p.x <= canvas.width && p.y <= canvas.height;
 }
 
 function textBounds(s) {
-  measureCtx.font = `${s.size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+  measureCtx.font = `${s.size}px ${TEXT_FONT_FAMILY}`;
   const lines = String(s.text).split('\n');
   let maxW = 0;
   for (const ln of lines) maxW = Math.max(maxW, measureCtx.measureText(ln).width);
-  const lineH = s.size * 1.2;
-  return { x: s.x, y: s.y, w: Math.max(maxW, 8), h: Math.max(lines.length * lineH, s.size) };
+  return { x: s.x, y: s.y, w: Math.max(maxW, 8), h: Math.max(lines.length * s.size * 1.2, s.size) };
 }
 
-function hitTestShape(p) {
-  for (let i = state.shapes.length - 1; i >= 0; i--) {
-    const s = state.shapes[i];
-    if (s.type === 'text' && shapeContains(s, p)) return s;
+function shapeBounds(s) {
+  if (s.type === 'text') return textBounds(s);
+  if (s.type === 'rect' || s.type === 'ellipse' || s.type === 'blur') return norm(s);
+  let pts;
+  let pad;
+  if (s.type === 'line' || s.type === 'arrow') {
+    pts = [{ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }];
+    pad = s.type === 'arrow' ? Math.max(12, s.width * 3.5) / 2 : s.width / 2;
+  } else {
+    pts = s.points;
+    pad = (s.type === 'highlighter' ? s.width * 4 : s.width) / 2;
   }
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const p of pts) {
+    minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
+    maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y);
+  }
+  return { x: minX - pad, y: minY - pad, w: maxX - minX + pad * 2, h: maxY - minY + pad * 2 };
+}
+
+function hitTestShape(p, onlyText) {
+  const tol = 4 * screenPx();
   for (let i = state.shapes.length - 1; i >= 0; i--) {
     const s = state.shapes[i];
-    if (s.type !== 'text' && shapeContains(s, p)) return s;
+    if (s.type === 'text' && shapeContains(s, p, tol)) return s;
+  }
+  if (onlyText) return null;
+  for (let i = state.shapes.length - 1; i >= 0; i--) {
+    const s = state.shapes[i];
+    if (s.type !== 'text' && shapeContains(s, p, tol)) return s;
   }
   return null;
 }
 
-function shapeContains(s, p) {
+function shapeContains(s, p, tol) {
   if (s.type === 'text') {
     const b = textBounds(s);
-    const pad = 4;
-    return p.x >= b.x - pad && p.x <= b.x + b.w + pad && p.y >= b.y - pad && p.y <= b.y + b.h + pad;
+    return p.x >= b.x - tol && p.x <= b.x + b.w + tol && p.y >= b.y - tol && p.y <= b.y + b.h + tol;
   }
   if (s.type === 'rect' || s.type === 'blur') {
     const { x, y, w, h } = norm(s);
-    const pad = 2;
-    return p.x >= x - pad && p.x <= x + w + pad && p.y >= y - pad && p.y <= y + h + pad;
+    const t = tol + (s.fill || s.type === 'blur' ? 0 : s.width / 2);
+    return p.x >= x - t && p.x <= x + w + t && p.y >= y - t && p.y <= y + h + t;
   }
   if (s.type === 'ellipse') {
     const { x, y, w, h } = norm(s);
-    const rx = Math.max(0.5, w / 2);
-    const ry = Math.max(0.5, h / 2);
+    const grow = tol + (s.fill ? 0 : s.width / 2);
+    const rx = Math.max(0.5, w / 2 + grow);
+    const ry = Math.max(0.5, h / 2 + grow);
     const dx = (p.x - (x + w / 2)) / rx;
     const dy = (p.y - (y + h / 2)) / ry;
-    return dx * dx + dy * dy <= 1.05;
+    return dx * dx + dy * dy <= 1;
   }
   if (s.type === 'line' || s.type === 'arrow') {
-    return distanceToSegment(p, { x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }) <= Math.max(s.width, 4) + 2;
+    return distanceToSegment(p, { x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }) <= s.width / 2 + tol + 2;
   }
   if (s.type === 'pen' || s.type === 'highlighter') {
     const stroke = s.type === 'highlighter' ? s.width * 4 : s.width;
-    const tol = stroke / 2 + 4;
+    const limit = stroke / 2 + tol + 2;
     for (let i = 1; i < s.points.length; i++) {
-      if (distanceToSegment(p, s.points[i - 1], s.points[i]) <= tol) return true;
+      if (distanceToSegment(p, s.points[i - 1], s.points[i]) <= limit) return true;
     }
     return false;
   }
@@ -535,8 +535,7 @@ function distanceToSegment(p, a, b) {
   const dy = b.y - a.y;
   const lenSq = dx * dx + dy * dy;
   if (lenSq < 0.0001) return Math.hypot(p.x - a.x, p.y - a.y);
-  let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq;
-  t = Math.max(0, Math.min(1, t));
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq));
   return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
 }
 
@@ -552,57 +551,161 @@ function translateShape(s, dx, dy) {
   }
 }
 
-function openTextInput(e) {
-  if (!textInput.hidden) commitText();
-  const p = getPos(e);
-  state.textPending = { x: p.x, y: p.y };
-  textInput.value = '';
-  textInput.style.color = state.color;
-  textInput.style.fontFamily = TEXT_FONT_FAMILY;
+function constrainLine(x1, y1, x2, y2) {
+  const step = Math.PI / 4;
+  const angle = Math.round(Math.atan2(y2 - y1, x2 - x1) / step) * step;
+  const len = Math.hypot(x2 - x1, y2 - y1);
+  return { x: x1 + Math.cos(angle) * len, y: y1 + Math.sin(angle) * len };
+}
+
+/* ---------- History ---------- */
+
+function pushHistory(op) {
+  state.history.push(op);
+  state.redo = [];
+  state.version++;
+  updateChrome();
+}
+
+function addShape(s) {
+  state.shapes.push(s);
+  pushHistory({ kind: 'add', shape: s });
+}
+
+function deleteShape(s) {
+  const index = state.shapes.indexOf(s);
+  if (index === -1) return;
+  state.shapes.splice(index, 1);
+  if (state.selected === s) state.selected = null;
+  pushHistory({ kind: 'delete', shape: s, index });
+  syncOptions();
+  render();
+}
+
+function applyOp(op, forward) {
+  if (op.kind === 'add' || op.kind === 'delete') {
+    const adding = (op.kind === 'add') === forward;
+    const i = state.shapes.indexOf(op.shape);
+    if (adding && i === -1) state.shapes.splice(op.index != null ? op.index : state.shapes.length, 0, op.shape);
+    if (!adding && i !== -1) state.shapes.splice(i, 1);
+  } else if (op.kind === 'move') {
+    translateShape(op.shape, forward ? op.dx : -op.dx, forward ? op.dy : -op.dy);
+  } else if (op.kind === 'style') {
+    Object.assign(op.shape, forward ? op.after : op.before);
+  } else if (op.kind === 'clear') {
+    state.shapes = forward ? [] : op.prevShapes.slice();
+  } else if (op.kind === 'crop') {
+    state.image = forward ? op.newImage : op.prevImage;
+    state.shapes = forward ? [] : op.prevShapes;
+    state.cropRect = null;
+    layoutCanvas();
+  }
+  if (state.selected && !state.shapes.includes(state.selected)) state.selected = null;
+}
+
+function undo() {
+  if (state.textPending) closeTextInput();
+  const op = state.history.pop();
+  if (!op) return;
+  applyOp(op, false);
+  state.redo.push(op);
+  state.version++;
+  afterHistoryChange();
+}
+
+function redo() {
+  if (state.textPending) closeTextInput();
+  const op = state.redo.pop();
+  if (!op) return;
+  applyOp(op, true);
+  state.history.push(op);
+  state.version++;
+  afterHistoryChange();
+}
+
+function afterHistoryChange() {
+  updateChrome();
+  syncOptions();
+  render();
+}
+
+function clearAnnotations() {
+  if (!state.shapes.length) return;
+  commitText();
+  const prevShapes = state.shapes.slice();
+  state.shapes = [];
+  state.selected = null;
+  pushHistory({ kind: 'clear', prevShapes });
+  syncOptions();
+  render();
+  toast('Annotations cleared', { action: { label: 'Undo', run: undo } });
+}
+
+/* ---------- Text ---------- */
+
+function openTextInput(p, existing) {
+  state.textPending = existing
+    ? { x: existing.x, y: existing.y, color: existing.color, size: existing.size, editing: existing }
+    : { x: p.x, y: p.y, color: state.prefs.color, size: state.prefs.fontSize, editing: null };
+  textInput.value = existing ? existing.text : '';
   textInput.hidden = false;
   updateTextOverlay();
-  requestAnimationFrame(() => textInput.focus());
+  syncOptions();
+  render();
+  const focus = () => {
+    textInput.focus({ preventScroll: true });
+    if (existing) textInput.select();
+  };
+  focus();
+  // The canvas press can move focus back to the page after this handler; take it again.
+  requestAnimationFrame(() => { if (document.activeElement !== textInput && state.textPending) focus(); });
 }
 
 function updateTextOverlay() {
-  if (!state.textPending) return;
-  const fsCss = state.fontSize * state.baseScale;
-  textInput.style.fontSize = fsCss + 'px';
-  textInput.style.lineHeight = '1.2';
-  textInput.style.left = Math.round(state.textPending.x * state.baseScale) + 'px';
-  textInput.style.top = Math.round(state.textPending.y * state.baseScale) + 'px';
+  const t = state.textPending;
+  if (!t) return;
+  textInput.style.color = t.color;
+  textInput.style.fontSize = t.size * state.scale + 'px';
+  textInput.style.left = Math.round(t.x * state.scale) + 'px';
+  textInput.style.top = Math.round(t.y * state.scale) + 'px';
   resizeTextOverlay();
 }
 
 function resizeTextOverlay() {
-  const fsCss = state.fontSize * state.baseScale;
+  const t = state.textPending;
+  if (!t) return;
+  const fsCss = t.size * state.scale;
   measureCtx.font = `${fsCss}px ${TEXT_FONT_FAMILY}`;
-  const text = textInput.value;
-  const lines = text.length ? text.split('\n') : [''];
+  const lines = textInput.value.length ? textInput.value.split('\n') : [''];
   let maxW = 0;
   for (const ln of lines) maxW = Math.max(maxW, measureCtx.measureText(ln).width);
   const lineH = fsCss * 1.2;
-  const w = Math.max(14, Math.ceil(maxW) + Math.ceil(fsCss * 0.4) + 2);
-  const h = Math.max(Math.ceil(lineH), Math.ceil(lines.length * lineH)) + 2;
-  textInput.style.width = w + 'px';
-  textInput.style.height = h + 'px';
+  textInput.style.width = Math.max(14, Math.ceil(maxW) + Math.ceil(fsCss * 0.4) + 2) + 'px';
+  textInput.style.height = Math.max(Math.ceil(lineH), Math.ceil(lines.length * lineH)) + 2 + 'px';
 }
 
 function commitText() {
-  const v = textInput.value.replace(/\s+$/, '');
-  if (!v || !state.textPending) {
-    closeTextInput();
-    return;
-  }
-  addShape({
-    type: 'text',
-    text: v,
-    x: state.textPending.x,
-    y: state.textPending.y,
-    color: state.color,
-    size: state.fontSize
-  });
+  const t = state.textPending;
+  if (!t) return;
+  const value = textInput.value.replace(/\s+$/, '');
+  const existing = t.editing;
   closeTextInput();
+  if (existing) {
+    if (!value) {
+      deleteShape(existing);
+      return;
+    }
+    const before = { text: existing.text, color: existing.color, size: existing.size };
+    const after = { text: value, color: t.color, size: t.size };
+    if (before.text !== after.text || before.color !== after.color || before.size !== after.size) {
+      Object.assign(existing, after);
+      pushHistory({ kind: 'style', shape: existing, before, after });
+    }
+    if (state.tool === 'select') state.selected = existing;
+  } else if (value) {
+    addShape({ type: 'text', text: value, x: t.x, y: t.y, color: t.color, size: t.size });
+  }
+  syncOptions();
   render();
 }
 
@@ -610,267 +713,521 @@ function closeTextInput() {
   textInput.hidden = true;
   textInput.value = '';
   state.textPending = null;
+  syncOptions();
+  render();
 }
 
-function bindUI() {
-  document.querySelectorAll('[data-tool]').forEach(btn => {
-    btn.addEventListener('click', () => setTool(btn.dataset.tool));
-  });
+/* ---------- Pointer interaction ---------- */
 
-  document.getElementById('color').addEventListener('input', e => state.color = e.target.value);
-  document.querySelectorAll('#swatches button').forEach(btn => {
-    btn.addEventListener('click', () => {
-      state.color = btn.dataset.color;
-      document.getElementById('color').value = btn.dataset.color;
-    });
-  });
-  document.getElementById('width').addEventListener('input', e => {
-    state.width = +e.target.value;
-    document.getElementById('widthVal').textContent = e.target.value;
-  });
-  document.getElementById('fontSize').addEventListener('input', e => {
-    state.fontSize = Math.max(8, +e.target.value || 22);
-  });
-  document.getElementById('blurAmt').addEventListener('input', e => {
-    state.blurAmt = +e.target.value;
-    document.getElementById('blurVal').textContent = e.target.value;
-  });
-
-  document.getElementById('undo').addEventListener('click', undo);
-  document.getElementById('redo').addEventListener('click', redo);
-  document.getElementById('clear').addEventListener('click', () => {
-    if (state.shapes.length === 0) return;
-    if (!confirm('Clear all annotations?')) return;
-    state.redo = [];
-    state.history = [];
-    state.shapes = [];
-    render();
-  });
-
-  document.getElementById('export').addEventListener('click', exportPng);
-  document.getElementById('copy').addEventListener('click', copyToClipboard);
-  document.getElementById('discard').addEventListener('click', discardCapture);
-
-  document.getElementById('cropApply').addEventListener('click', applyCrop);
-  document.getElementById('cropCancel').addEventListener('click', cancelCrop);
-
-  textInput.addEventListener('input', resizeTextOverlay);
-  textInput.addEventListener('keydown', e => {
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commitText(); }
-    else if (e.key === 'Escape') { e.preventDefault(); closeTextInput(); }
-  });
-
-  window.addEventListener('keydown', e => {
-    if (textInput.hidden === false) return;
-    const mod = e.ctrlKey || e.metaKey;
-    if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
-    else if ((mod && e.key.toLowerCase() === 'y') || (mod && e.shiftKey && e.key.toLowerCase() === 'z')) { e.preventDefault(); redo(); }
-    else if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); exportPng(); }
-    else if (e.key === 'Escape' && state.tool === 'crop') {
-      if (state.cropRect) {
-        state.cropRect = null;
-        render();
-      } else {
-        cancelCrop();
-      }
-    }
-  });
-
-  window.addEventListener('resize', () => { fitCanvas(); render(); updateMeta(); });
-
-  const area = document.getElementById('canvasArea');
-  area.addEventListener('wheel', (e) => {
-    if (e.ctrlKey || e.metaKey) {
-      e.preventDefault();
-      const factor = Math.exp(-e.deltaY * 0.0015);
-      setZoom(state.zoom * factor, e.clientX, e.clientY);
-      return;
-    }
-    if (isAnnotationTool(state.tool)) {
-      if (state.tool === 'text' && textInput.hidden) return;
-      e.preventDefault();
-      adjustToolSize(e.deltaY < 0 ? 1 : -1);
-    }
-  }, { passive: false });
-
-  area.addEventListener('pointerdown', (e) => {
-    if (state.tool !== 'crop') return;
-    if (e.button !== 0) return;
-    if (e.target.closest('.crop-bar')) return;
+function onPointerDown(e) {
+  if (!state.image || e.target === textInput) return;
+  if (e.button === 1 || (e.button === 0 && spaceHeld)) {
     e.preventDefault();
-    cropDragging = true;
+    pointer = { kind: 'pan', x: e.clientX, y: e.clientY, left: area.scrollLeft, top: area.scrollTop };
+    area.classList.add('is-panning', 'is-dragging');
     area.setPointerCapture(e.pointerId);
-    const p = clampToCanvas(getPos(e));
-    state.cropRect = { x: p.x, y: p.y, w: 0, h: 0 };
-    render();
-  });
+    return;
+  }
+  if (e.button !== 0) return;
+  // Ignore presses on the stage's own scrollbars.
+  if (e.target === area && (e.offsetX >= area.clientWidth || e.offsetY >= area.clientHeight)) return;
+  const p = getPos(e);
 
-  area.addEventListener('pointermove', (e) => {
-    if (!cropDragging || !state.cropRect) return;
-    const p = clampToCanvas(getPos(e));
+  if (state.textPending) {
+    commitText();
+    return;
+  }
+
+  if (state.tool === 'crop') {
+    e.preventDefault();
+    startCropPointer(p);
+    area.setPointerCapture(e.pointerId);
+    render();
+    return;
+  }
+
+  if (state.tool === 'select') {
+    const hit = insideCanvas(p) ? hitTestShape(p) : null;
+    state.selected = hit;
+    syncOptions();
+    render();
+    if (!hit) return;
+    pointer = { kind: 'move', shape: hit, last: p, dx: 0, dy: 0 };
+    area.setPointerCapture(e.pointerId);
+    canvas.style.cursor = 'grabbing';
+    return;
+  }
+
+  if (!insideCanvas(p)) return;
+
+  if (state.tool === 'text') {
+    e.preventDefault();
+    openTextInput(p, hitTestShape(p, true));
+    return;
+  }
+
+  e.preventDefault();
+  const prefs = state.prefs;
+  const base = { color: prefs.color, width: prefs.width };
+  if (state.tool === 'pen' || state.tool === 'highlighter') {
+    state.active = { type: state.tool, ...base, points: [p] };
+  } else if (state.tool === 'line' || state.tool === 'arrow') {
+    state.active = { type: state.tool, ...base, x1: p.x, y1: p.y, x2: p.x, y2: p.y };
+  } else if (state.tool === 'rect' || state.tool === 'ellipse') {
+    state.active = { type: state.tool, ...base, x: p.x, y: p.y, w: 0, h: 0, fill: !!prefs.fill };
+  } else if (state.tool === 'blur') {
+    state.active = { type: 'blur', color: '#000', width: 1, x: p.x, y: p.y, w: 0, h: 0, radius: prefs.blurAmt, mode: prefs.blurMode };
+  }
+  pointer = { kind: 'draw' };
+  area.setPointerCapture(e.pointerId);
+}
+
+function onPointerMove(e) {
+  if (!state.image) return;
+  if (!pointer) {
+    updateHoverCursor(e);
+    return;
+  }
+  if (pointer.kind === 'pan') {
+    area.scrollLeft = pointer.left - (e.clientX - pointer.x);
+    area.scrollTop = pointer.top - (e.clientY - pointer.y);
+    return;
+  }
+  const p = getPos(e);
+  if (pointer.kind === 'move') {
+    const dx = p.x - pointer.last.x;
+    const dy = p.y - pointer.last.y;
+    pointer.last = p;
+    pointer.dx += dx;
+    pointer.dy += dy;
+    translateShape(pointer.shape, dx, dy);
+    renderSoon();
+    return;
+  }
+  if (pointer.kind.startsWith('crop')) {
+    moveCropPointer(clampToCanvas(p));
+    renderSoon();
+    return;
+  }
+  const a = state.active;
+  if (!a) return;
+  if (a.type === 'pen' || a.type === 'highlighter') {
+    const coalesced = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+    if (coalesced.length > 1) for (const ce of coalesced) a.points.push(getPos(ce));
+    else a.points.push(p);
+  } else if (a.type === 'line' || a.type === 'arrow') {
+    const end = e.shiftKey ? constrainLine(a.x1, a.y1, p.x, p.y) : p;
+    a.x2 = end.x;
+    a.y2 = end.y;
+  } else {
+    let w = p.x - a.x;
+    let h = p.y - a.y;
+    if (e.shiftKey) {
+      const size = Math.max(Math.abs(w), Math.abs(h));
+      w = Math.sign(w || 1) * size;
+      h = Math.sign(h || 1) * size;
+    }
+    a.w = w;
+    a.h = h;
+  }
+  renderSoon();
+}
+
+function onPointerUp() {
+  if (!pointer) return;
+  const done = pointer;
+  pointer = null;
+  if (done.kind === 'pan') {
+    area.classList.remove('is-dragging');
+    if (!spaceHeld) area.classList.remove('is-panning');
+    return;
+  }
+  if (done.kind === 'move') {
+    canvas.style.cursor = '';
+    if (done.dx || done.dy) pushHistory({ kind: 'move', shape: done.shape, dx: done.dx, dy: done.dy });
+    render();
+    return;
+  }
+  if (done.kind.startsWith('crop')) {
+    if (state.cropRect) {
+      state.cropRect = norm(state.cropRect);
+      if (state.cropRect.w < 4 || state.cropRect.h < 4) state.cropRect = null;
+    }
+    updateCropBar();
+    render();
+    return;
+  }
+  const a = state.active;
+  state.active = null;
+  if (a && !isDegenerate(a)) addShape(a);
+  render();
+}
+
+function isDegenerate(a) {
+  if (a.type === 'pen' || a.type === 'highlighter') return a.points.length < 2;
+  if (a.type === 'line' || a.type === 'arrow') return Math.hypot(a.x2 - a.x1, a.y2 - a.y1) < 2;
+  return Math.abs(a.w) < 2 || Math.abs(a.h) < 2;
+}
+
+function updateHoverCursor(e) {
+  if (spaceHeld) return;
+  const p = getPos(e);
+  if (state.tool === 'select') {
+    canvas.style.cursor = insideCanvas(p) && hitTestShape(p) ? 'move' : '';
+  } else if (state.tool === 'text') {
+    canvas.style.cursor = hitTestShape(p, true) ? 'pointer' : '';
+  } else if (state.tool === 'crop') {
+    const mode = cropHitMode(p);
+    const cursor = { move: 'move', l: 'ew-resize', r: 'ew-resize', t: 'ns-resize', b: 'ns-resize', lt: 'nwse-resize', rb: 'nwse-resize', rt: 'nesw-resize', lb: 'nesw-resize' }[mode];
+    canvas.style.cursor = cursor || 'crosshair';
+  }
+}
+
+/* ---------- Crop ---------- */
+
+function cropHitMode(p) {
+  if (!state.cropRect) return null;
+  const r = norm(state.cropRect);
+  const tol = 10 * screenPx();
+  const inX = p.x > r.x - tol && p.x < r.x + r.w + tol;
+  const inY = p.y > r.y - tol && p.y < r.y + r.h + tol;
+  let mode = '';
+  if (inY && Math.abs(p.x - r.x) < tol) mode += 'l';
+  else if (inY && Math.abs(p.x - (r.x + r.w)) < tol) mode += 'r';
+  if (inX && Math.abs(p.y - r.y) < tol) mode += 't';
+  else if (inX && Math.abs(p.y - (r.y + r.h)) < tol) mode += 'b';
+  if (mode) return mode;
+  if (p.x > r.x && p.x < r.x + r.w && p.y > r.y && p.y < r.y + r.h) return 'move';
+  return null;
+}
+
+function startCropPointer(p) {
+  const mode = cropHitMode(p);
+  const c = clampToCanvas(p);
+  if (mode === 'move') {
+    pointer = { kind: 'crop-move', start: c, rect: { ...state.cropRect } };
+  } else if (mode) {
+    const r = norm(state.cropRect);
+    pointer = { kind: 'crop-resize', edges: mode, x1: r.x, y1: r.y, x2: r.x + r.w, y2: r.y + r.h };
+  } else {
+    state.cropRect = { x: c.x, y: c.y, w: 0, h: 0 };
+    pointer = { kind: 'crop-new' };
+  }
+}
+
+function moveCropPointer(p) {
+  if (pointer.kind === 'crop-new') {
     state.cropRect.w = p.x - state.cropRect.x;
     state.cropRect.h = p.y - state.cropRect.y;
-    render();
-  });
-
-  area.addEventListener('pointerup', () => {
-    if (!cropDragging) return;
-    cropDragging = false;
-  });
-
-  area.addEventListener('pointercancel', () => { cropDragging = false; });
-
-  window.addEventListener('keydown', (e) => {
-    if (textInput.hidden === false) return;
-    const mod = e.ctrlKey || e.metaKey;
-    if (!mod) return;
-    if (e.key === '=' || e.key === '+') { e.preventDefault(); setZoom(state.zoom * 1.2); }
-    else if (e.key === '-' || e.key === '_') { e.preventDefault(); setZoom(state.zoom / 1.2); }
-    else if (e.key === '0') { e.preventDefault(); state.zoom = 1; applyScale(); updateMeta(); }
-  });
-}
-
-function applyToolUI(tool) {
-  state.tool = tool;
-  document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('active', b.dataset.tool === tool));
-  canvas.classList.remove('tool-select', 'tool-text', 'tool-crop');
-  cropBar.hidden = (tool !== 'crop');
-  if (tool === 'select') canvas.classList.add('tool-select');
-  else if (tool === 'text') canvas.classList.add('tool-text');
-  else if (tool === 'crop') canvas.classList.add('tool-crop');
-}
-
-function setTool(tool) {
-  if (tool === state.tool) return;
-  if (state.tool === 'crop' && tool !== 'crop') {
-    state.cropRect = null;
+  } else if (pointer.kind === 'crop-move') {
+    const r = pointer.rect;
+    const x = Math.max(0, Math.min(canvas.width - r.w, r.x + p.x - pointer.start.x));
+    const y = Math.max(0, Math.min(canvas.height - r.h, r.y + p.y - pointer.start.y));
+    state.cropRect = { x, y, w: r.w, h: r.h };
+  } else {
+    const q = pointer;
+    let { x1, y1, x2, y2 } = q;
+    if (q.edges.includes('l')) x1 = p.x;
+    if (q.edges.includes('r')) x2 = p.x;
+    if (q.edges.includes('t')) y1 = p.y;
+    if (q.edges.includes('b')) y2 = p.y;
+    state.cropRect = { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x2 - x1), h: Math.abs(y2 - y1) };
   }
-  applyToolUI(tool);
-  render();
+  updateCropBar();
 }
 
-function undo() {
-  const op = state.history.pop();
-  if (!op) return;
-  if (op.kind === 'add') {
-    const i = state.shapes.indexOf(op.shape);
-    if (i !== -1) state.shapes.splice(i, 1);
-  } else if (op.kind === 'move') {
-    translateShape(op.shape, -op.dx, -op.dy);
-  } else if (op.kind === 'crop') {
-    state.image = op.prevImage;
-    state.shapes = op.prevShapes;
-    state.cropRect = null;
-    state.zoom = 1;
-    layoutCanvas();
-    updateMeta();
-  }
-  state.redo.push(op);
-  render();
-}
-
-function redo() {
-  const op = state.redo.pop();
-  if (!op) return;
-  if (op.kind === 'add') {
-    if (!state.shapes.includes(op.shape)) state.shapes.push(op.shape);
-  } else if (op.kind === 'move') {
-    translateShape(op.shape, op.dx, op.dy);
-  } else if (op.kind === 'crop') {
-    state.image = op.newImage;
-    state.shapes = [];
-    state.cropRect = null;
-    state.zoom = 1;
-    layoutCanvas();
-    updateMeta();
-  }
-  state.history.push(op);
-  render();
+function updateCropBar() {
+  const r = state.cropRect && norm(state.cropRect);
+  const valid = !!r && r.w >= 4 && r.h >= 4;
+  $('cropApply').disabled = !valid;
+  $('cropSize').textContent = valid
+    ? `${Math.round(r.w)} × ${Math.round(r.h)} px`
+    : 'Drag to choose the area to keep';
 }
 
 function applyCrop() {
-  if (!state.cropRect) { cancelCrop(); return; }
-  const { x, y, w, h } = norm(state.cropRect);
-  if (w < 4 || h < 4) { cancelCrop(); return; }
-
-  const baked = document.createElement('canvas');
-  baked.width = canvas.width;
-  baked.height = canvas.height;
-  const bctx = baked.getContext('2d');
-  bctx.drawImage(state.image, 0, 0);
-  drawAllShapes(bctx);
-
+  const r = state.cropRect && norm(state.cropRect);
+  if (!r || r.w < 4 || r.h < 4) return;
+  const x = Math.round(r.x), y = Math.round(r.y), w = Math.round(r.w), h = Math.round(r.h);
   const cropped = document.createElement('canvas');
-  cropped.width = Math.round(w);
-  cropped.height = Math.round(h);
-  cropped.getContext('2d').drawImage(baked, x, y, w, h, 0, 0, w, h);
-
-  const img = new Image();
-  img.onload = () => {
-    const prevImage = state.image;
-    const prevShapes = state.shapes;
-    state.history.push({
-      kind: 'crop',
-      prevImage,
-      prevShapes,
-      newImage: img
-    });
-    state.redo = [];
-    state.image = img;
-    state.shapes = [];
-    state.cropRect = null;
-    state.zoom = 1;
-    applyToolUI('select');
-    layoutCanvas();
-    render();
-    updateMeta();
-  };
-  img.onerror = () => flashMeta('Crop failed.');
-  img.src = cropped.toDataURL('image/png');
+  cropped.width = w;
+  cropped.height = h;
+  cropped.getContext('2d').drawImage(bakeFinal(), x, y, w, h, 0, 0, w, h);
+  cropped.toBlob(blob => {
+    if (!blob) { toast('Crop failed. Try a smaller area.', { error: true }); return; }
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const op = { kind: 'crop', prevImage: state.image, prevShapes: state.shapes, newImage: img };
+      state.selected = null;
+      applyOp(op, true);
+      pushHistory(op);
+      setTool('select');
+      render();
+      toast(`Cropped to ${w} × ${h} px`, { action: { label: 'Undo', run: undo } });
+    };
+    img.src = url;
+  }, 'image/png');
 }
 
 function cancelCrop() {
   state.cropRect = null;
-  if (state.tool === 'crop') applyToolUI('select');
-  else cropBar.hidden = true;
+  setTool('select');
+}
+
+/* ---------- Tools and options ---------- */
+
+function setTool(tool) {
+  if (state.textPending) commitText();
+  if (state.tool === 'crop' && tool !== 'crop') state.cropRect = null;
+  if (tool !== 'select') state.selected = null;
+  state.tool = tool;
+  document.querySelectorAll('[data-tool]').forEach(b => {
+    const on = b.dataset.tool === tool;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  canvas.className = `tool-${tool}`;
+  canvas.style.cursor = '';
+  optionsBar.hidden = tool === 'crop';
+  cropBar.hidden = tool !== 'crop';
+  if (tool === 'crop') updateCropBar();
+  syncOptions();
   render();
 }
 
-function exportPng() {
-  const out = bakeFinal();
-  out.toBlob(blob => {
-    if (!blob) return;
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    a.href = url;
-    a.download = `snapnotate-${ts}.png`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
-    idbDelete(IDB_KEY).then(() => flashMeta('Saved. Capture cleared from local storage.')).catch(() => {});
-  }, 'image/png');
+function optionTarget() {
+  if (state.textPending) return { kind: 'text', obj: state.textPending };
+  if (state.tool === 'select' && state.selected) return { kind: TOOL_KIND[state.selected.type], obj: state.selected, shape: state.selected };
+  return { kind: TOOL_KIND[state.tool] || null, obj: null };
 }
 
-async function copyToClipboard() {
-  const out = bakeFinal();
-  const blob = await new Promise(res => out.toBlob(res, 'image/png'));
-  if (!blob) return;
-  try {
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-    try { await idbDelete(IDB_KEY); } catch (_) {}
-    flashMeta('Copied. Capture cleared from local storage.');
-  } catch (e) {
-    flashMeta('Copy failed: ' + (e.message || e));
+function readOption(target, name) {
+  return target.obj ? target.obj[SHAPE_KEY[name]] : state.prefs[name];
+}
+
+function visibleOptions(target) {
+  const filled = !!readOption(target, 'fill');
+  const list = {
+    stroke: ['color', 'width'],
+    shape: filled ? ['color', 'fill'] : ['color', 'fill', 'width'],
+    text: ['color', 'fontSize'],
+    blur: ['blurMode', 'blurAmt']
+  }[target.kind] || ['hint'];
+  return target.shape ? [...list, 'delete'] : list;
+}
+
+function syncOptions() {
+  const target = optionTarget();
+  const shown = new Set(visibleOptions(target));
+  let first = true;
+  optionsBar.querySelectorAll('[data-opt]').forEach(el => {
+    el.hidden = !shown.has(el.dataset.opt);
+    el.classList.toggle('has-divider', !el.hidden && !first);
+    if (!el.hidden) first = false;
+  });
+
+  const color = readOption(target, 'color') || state.prefs.color;
+  let matched = false;
+  document.querySelectorAll('#swatches button').forEach(b => {
+    const on = b.dataset.color.toLowerCase() === String(color).toLowerCase();
+    matched = matched || on;
+    b.setAttribute('aria-checked', String(on));
+  });
+  $('color').value = color;
+  const custom = $('color').closest('.custom-color');
+  custom.style.setProperty('--custom', color);
+  custom.classList.toggle('is-active', !matched);
+
+  setRange('width', 'widthVal', readOption(target, 'width'));
+  setRange('fontSize', 'fontSizeVal', readOption(target, 'fontSize'));
+  setRange('blurAmt', 'blurVal', readOption(target, 'blurAmt'));
+
+  const fill = !!readOption(target, 'fill');
+  document.querySelectorAll('[data-fill]').forEach(b => b.setAttribute('aria-checked', String((b.dataset.fill === 'true') === fill)));
+  const mode = readOption(target, 'blurMode') || 'blur';
+  document.querySelectorAll('[data-blur-mode]').forEach(b => b.setAttribute('aria-checked', String(b.dataset.blurMode === mode)));
+
+  $('optHint').textContent = state.shapes.length
+    ? 'Click an annotation to select it. Double-click text to edit.'
+    : 'Pick a tool on the left to start marking up.';
+}
+
+function setRange(inputId, outputId, value) {
+  if (value == null) return;
+  $(inputId).value = value;
+  $(outputId).textContent = value;
+}
+
+// Live changes (slider drags) update the target immediately; the history entry is written once on commit.
+function setOption(name, value, live) {
+  const target = optionTarget();
+  state.prefs[name] = value;
+  savePrefs();
+  if (target.shape) {
+    const key = SHAPE_KEY[name];
+    if (!pendingStyle || pendingStyle.shape !== target.shape || pendingStyle.key !== key) {
+      commitPendingStyle();
+      pendingStyle = { shape: target.shape, key, before: target.shape[key] };
+    }
+    target.shape[key] = value;
+    if (!live) commitPendingStyle();
+  } else if (target.obj) {
+    target.obj[SHAPE_KEY[name]] = value;
+    updateTextOverlay();
+    requestAnimationFrame(() => textInput.focus());
   }
+  syncOptions();
+  renderSoon();
 }
 
-async function discardCapture() {
-  if (!confirm('Discard this capture? It will be removed from local storage and the tab will close.')) return;
-  try { await idbDelete(IDB_KEY); } catch (_) {}
-  window.close();
+function commitPendingStyle() {
+  const p = pendingStyle;
+  pendingStyle = null;
+  if (!p) return;
+  const after = p.shape[p.key];
+  if (after === p.before) return;
+  pushHistory({ kind: 'style', shape: p.shape, before: { [p.key]: p.before }, after: { [p.key]: after } });
 }
+
+function adjustSize(dir) {
+  const target = optionTarget();
+  if (target.kind === 'text') {
+    const cur = readOption(target, 'fontSize');
+    setOption('fontSize', clamp(cur + dir * Math.max(1, Math.round(cur * 0.1)), 8, 160), true);
+  } else if (target.kind === 'blur') {
+    setOption('blurAmt', clamp(readOption(target, 'blurAmt') + dir, 2, 40), true);
+  } else if (target.kind === 'stroke' || target.kind === 'shape') {
+    setOption('width', clamp(readOption(target, 'width') + dir, 1, 40), true);
+  } else {
+    return;
+  }
+  clearTimeout(adjustSize.timer);
+  adjustSize.timer = setTimeout(commitPendingStyle, 500);
+}
+
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function nudgeSelection(dx, dy) {
+  const s = state.selected;
+  if (!s) return;
+  translateShape(s, dx, dy);
+  const last = state.history[state.history.length - 1];
+  const now = Date.now();
+  if (last && last.kind === 'move' && last.shape === s && last.nudgedAt && now - last.nudgedAt < 800 && !state.redo.length) {
+    last.dx += dx;
+    last.dy += dy;
+    last.nudgedAt = now;
+    state.version++;
+  } else {
+    pushHistory({ kind: 'move', shape: s, dx, dy, nudgedAt: now });
+  }
+  render();
+}
+
+/* ---------- App chrome ---------- */
+
+function updateChrome() {
+  $('undo').disabled = !state.history.length;
+  $('redo').disabled = !state.redo.length;
+  $('clear').disabled = !state.shapes.length;
+  $('zoomValue').textContent = `${Math.round(state.scale * 100)}%`;
+  $('meta').textContent = state.image ? `${canvas.width} × ${canvas.height}` : '';
+}
+
+function toast(message, opts = {}) {
+  const host = $('toasts');
+  while (host.children.length > 2) host.firstChild.remove();
+  const el = document.createElement('div');
+  el.className = 'toast' + (opts.error ? ' is-error' : '');
+  el.style.pointerEvents = 'auto';
+  el.innerHTML = `<svg><use href="#${opts.error ? 'i-alert' : 'i-check'}"/></svg>`;
+  const text = document.createElement('span');
+  text.textContent = message;
+  el.appendChild(text);
+  if (opts.action) {
+    const btn = document.createElement('button');
+    btn.className = 'btn';
+    btn.style.height = '26px';
+    btn.style.padding = '0 10px';
+    btn.style.marginLeft = '6px';
+    btn.textContent = opts.action.label;
+    btn.addEventListener('click', () => { opts.action.run(); dismiss(); });
+    el.appendChild(btn);
+  }
+  host.appendChild(el);
+  const dismiss = () => {
+    if (!el.isConnected) return;
+    el.classList.add('is-leaving');
+    el.addEventListener('animationend', () => el.remove(), { once: true });
+    setTimeout(() => el.remove(), 400);
+  };
+  setTimeout(dismiss, opts.action ? 5000 : opts.error ? 4500 : 2600);
+}
+
+function formatKeys(keys) {
+  return keys.split(' ').map(k => IS_MAC ? ({ Ctrl: '⌘', Alt: '⌥', Shift: '⇧' }[k] || k) : k);
+}
+
+function applyPlatformKeys() {
+  if (!IS_MAC) return;
+  document.querySelectorAll('kbd').forEach(k => { k.textContent = formatKeys(k.textContent)[0]; });
+}
+
+function bindTooltips() {
+  const tip = $('tooltip');
+  let timer = null;
+  let current = null;
+  const hide = () => { clearTimeout(timer); tip.hidden = true; current = null; };
+  const show = (el) => {
+    tip.replaceChildren();
+    const label = document.createElement('span');
+    label.textContent = el.dataset.tip;
+    tip.appendChild(label);
+    if (el.dataset.keys) {
+      const keys = document.createElement('span');
+      keys.className = 'keys';
+      for (const k of formatKeys(el.dataset.keys)) {
+        const kbd = document.createElement('kbd');
+        kbd.textContent = k;
+        keys.appendChild(kbd);
+      }
+      tip.appendChild(keys);
+    }
+    tip.hidden = false;
+    const r = el.getBoundingClientRect();
+    const t = tip.getBoundingClientRect();
+    let x, y;
+    if (el.closest('.rail')) { x = r.right + 10; y = r.top + r.height / 2 - t.height / 2; }
+    else if (el.closest('.dock')) { x = r.left + r.width / 2 - t.width / 2; y = r.top - t.height - 10; }
+    else { x = r.left + r.width / 2 - t.width / 2; y = r.bottom + 8; }
+    tip.style.left = clamp(x, 6, innerWidth - t.width - 6) + 'px';
+    tip.style.top = clamp(y, 6, innerHeight - t.height - 6) + 'px';
+  };
+  const schedule = (el, delay) => {
+    if (el === current) return;
+    hide();
+    current = el;
+    timer = setTimeout(() => show(el), delay);
+  };
+  document.addEventListener('pointerover', e => {
+    const el = e.target.closest('[data-tip]');
+    if (el) schedule(el, tip.hidden ? 450 : 0);
+    else if (current) hide();
+  });
+  document.addEventListener('focusin', e => {
+    const el = e.target.closest('[data-tip]');
+    if (el && el.matches(':focus-visible')) schedule(el, 0);
+  });
+  document.addEventListener('focusout', hide);
+  document.addEventListener('pointerdown', hide, true);
+  document.addEventListener('keydown', hide, true);
+}
+
+/* ---------- Export ---------- */
 
 function bakeFinal() {
   const out = document.createElement('canvas');
@@ -882,8 +1239,254 @@ function bakeFinal() {
   return out;
 }
 
-function flashMeta(msg) {
-  const prev = meta.textContent;
-  meta.textContent = msg;
-  setTimeout(() => { meta.textContent = prev; updateMeta(); }, 1800);
+function finalBlob() {
+  commitText();
+  return new Promise(resolve => bakeFinal().toBlob(resolve, 'image/png'));
+}
+
+function fileName() {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return `snapnotate-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.png`;
+}
+
+// Encoding a large capture takes a moment; block repeat clicks and show progress meanwhile.
+async function withBusy(buttonId, fn) {
+  const btn = $(buttonId);
+  if (!state.image || btn.getAttribute('aria-busy') === 'true') return;
+  btn.setAttribute('aria-busy', 'true');
+  try { await fn(); } finally { btn.removeAttribute('aria-busy'); }
+}
+
+function exportPng() { return withBusy('export', exportPngNow); }
+function copyToClipboard() { return withBusy('copy', copyNow); }
+
+async function exportPngNow() {
+  const blob = await finalBlob();
+  if (!blob) { toast('Could not create the PNG. The image may be too large.', { error: true }); return; }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const name = fileName();
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  state.savedVersion = state.version;
+  idbDelete(IDB_KEY).catch(() => {});
+  toast(`Downloaded ${name}`);
+}
+
+async function copyNow() {
+  const blob = await finalBlob();
+  if (!blob) { toast('Could not create the image. It may be too large.', { error: true }); return; }
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    state.savedVersion = state.version;
+    idbDelete(IDB_KEY).catch(() => {});
+    toast('Copied to clipboard');
+  } catch (e) {
+    toast(`Copy failed: ${errorText(e)}`, { error: true });
+  }
+}
+
+async function discardCapture() {
+  try { await idbDelete(IDB_KEY); } catch (_) {}
+  skipUnloadWarning = true;
+  try {
+    const tab = await chrome.tabs.getCurrent();
+    if (tab && tab.id != null) { await chrome.tabs.remove(tab.id); return; }
+  } catch (_) {}
+  window.close();
+}
+
+/* ---------- Paste and drop (empty state) ---------- */
+
+async function openExternalImage(file) {
+  if (!file || !file.type.startsWith('image/')) {
+    toast('That file is not an image. Use PNG, JPEG, WebP or GIF.', { error: true });
+    return;
+  }
+  try {
+    await loadImageBlob(file);
+    state.shapes = [];
+    state.history = [];
+    state.redo = [];
+    state.version = state.savedVersion = 0;
+    updateChrome();
+    idbPut(IDB_KEY, { blob: file, ts: Date.now() }).catch(() => {});
+  } catch (_) {
+    toast('Could not open that image.', { error: true });
+  }
+}
+
+/* ---------- Bindings ---------- */
+
+function bindUI() {
+  document.querySelectorAll('[data-tool]').forEach(btn => btn.addEventListener('click', () => setTool(btn.dataset.tool)));
+
+  document.querySelectorAll('#swatches button').forEach(btn => btn.addEventListener('click', () => setOption('color', btn.dataset.color)));
+  $('color').addEventListener('input', e => setOption('color', e.target.value, true));
+  $('color').addEventListener('change', commitPendingStyle);
+
+  for (const [id, name] of [['width', 'width'], ['fontSize', 'fontSize'], ['blurAmt', 'blurAmt']]) {
+    $(id).addEventListener('input', e => setOption(name, +e.target.value, true));
+    $(id).addEventListener('change', commitPendingStyle);
+  }
+  document.querySelectorAll('[data-fill]').forEach(b => b.addEventListener('click', () => setOption('fill', b.dataset.fill === 'true')));
+  document.querySelectorAll('[data-blur-mode]').forEach(b => b.addEventListener('click', () => setOption('blurMode', b.dataset.blurMode)));
+  $('deleteSelected').addEventListener('click', () => state.selected && deleteShape(state.selected));
+
+  $('undo').addEventListener('click', undo);
+  $('redo').addEventListener('click', redo);
+  $('clear').addEventListener('click', clearAnnotations);
+  $('zoomIn').addEventListener('click', () => zoomStep(1));
+  $('zoomOut').addEventListener('click', () => zoomStep(-1));
+  $('zoomValue').addEventListener('click', zoomActual);
+  $('zoomFit').addEventListener('click', zoomFit);
+  $('export').addEventListener('click', exportPng);
+  $('copy').addEventListener('click', copyToClipboard);
+  $('help').addEventListener('click', () => $('helpDialog').showModal());
+  $('discard').addEventListener('click', () => {
+    if (!state.image) { discardCapture(); return; }
+    $('discardDialog').showModal();
+  });
+  $('discardDialog').addEventListener('close', () => {
+    if ($('discardDialog').returnValue === 'discard') discardCapture();
+  });
+  $('cropApply').addEventListener('click', applyCrop);
+  $('cropCancel').addEventListener('click', cancelCrop);
+
+  textInput.addEventListener('input', resizeTextOverlay);
+  textInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commitText(); }
+    else if (e.key === 'Escape') { e.preventDefault(); closeTextInput(); }
+  });
+
+  area.addEventListener('pointerdown', onPointerDown);
+  area.addEventListener('pointermove', onPointerMove);
+  area.addEventListener('pointerup', onPointerUp);
+  area.addEventListener('pointercancel', onPointerUp);
+  area.addEventListener('dblclick', e => {
+    if (state.tool !== 'select' || !state.image) return;
+    const hit = hitTestShape(getPos(e), true);
+    if (hit) { state.selected = null; openTextInput(null, hit); }
+  });
+  area.addEventListener('wheel', e => {
+    if (!state.image) return;
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      setScale(state.scale * Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY);
+    } else if (e.altKey) {
+      e.preventDefault();
+      adjustSize(e.deltaY < 0 ? 1 : -1);
+    }
+  }, { passive: false });
+
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', e => {
+    if (e.code !== 'Space' || !spaceHeld) return;
+    spaceHeld = false;
+    if (!pointer || pointer.kind !== 'pan') area.classList.remove('is-panning');
+    if (!isTypingTarget(e.target)) e.preventDefault();
+  });
+  window.addEventListener('blur', () => { spaceHeld = false; area.classList.remove('is-panning'); });
+
+  window.addEventListener('resize', () => {
+    if (!state.image) return;
+    if (state.fitMode) fitToStage();
+    render();
+  });
+
+  window.addEventListener('beforeunload', e => {
+    if (skipUnloadWarning || !state.image || state.version === state.savedVersion || !state.shapes.length) return;
+    e.preventDefault();
+    e.returnValue = '';
+  });
+
+  document.addEventListener('paste', e => {
+    if (!document.body.classList.contains('is-empty')) return;
+    const item = [...(e.clipboardData ? e.clipboardData.items : [])].find(i => i.type.startsWith('image/'));
+    if (item) { e.preventDefault(); openExternalImage(item.getAsFile()); }
+    else toast('The clipboard has no image. Copy a screenshot first.', { error: true });
+  });
+  const empty = $('empty');
+  document.addEventListener('dragover', e => {
+    if (!document.body.classList.contains('is-empty')) return;
+    e.preventDefault();
+    empty.classList.add('is-dragover');
+  });
+  document.addEventListener('dragleave', e => { if (!e.relatedTarget) empty.classList.remove('is-dragover'); });
+  document.addEventListener('drop', e => {
+    if (!document.body.classList.contains('is-empty')) return;
+    e.preventDefault();
+    empty.classList.remove('is-dragover');
+    openExternalImage(e.dataTransfer.files[0]);
+  });
+
+  bindTooltips();
+}
+
+function isTypingTarget(el) {
+  return el === textInput || (el && (el.isContentEditable || (el.tagName === 'INPUT' && !['range', 'color', 'button'].includes(el.type))));
+}
+
+function onKeyDown(e) {
+  if (document.querySelector('dialog[open]')) return;
+  if (e.target === textInput) return;
+  if (isTypingTarget(e.target)) return;
+  const mod = e.ctrlKey || e.metaKey;
+  const key = e.key.toLowerCase();
+
+  if (e.code === 'Space' && !mod) {
+    e.preventDefault();
+    if (!spaceHeld && state.image) { spaceHeld = true; area.classList.add('is-panning'); }
+    return;
+  }
+
+  if (mod) {
+    if (key === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
+    else if (key === 'y' || (key === 'z' && e.shiftKey)) { e.preventDefault(); redo(); }
+    else if (key === 's') { e.preventDefault(); exportPng(); }
+    else if (key === 'c' && !String(window.getSelection())) { e.preventDefault(); copyToClipboard(); }
+    else if (key === '0') { e.preventDefault(); zoomFit(); }
+    else if (key === '1') { e.preventDefault(); zoomActual(); }
+    else if (key === '=' || key === '+') { e.preventDefault(); zoomStep(1); }
+    else if (key === '-' || key === '_') { e.preventDefault(); zoomStep(-1); }
+    return;
+  }
+  if (!state.image || e.altKey) return;
+
+  const onSlider = e.target && e.target.type === 'range';
+  if (e.key === '?') { e.preventDefault(); $('helpDialog').showModal(); return; }
+  if (TOOL_KEYS[key] && !e.shiftKey) { e.preventDefault(); setTool(TOOL_KEYS[key]); return; }
+  if (key === 'f') {
+    const kind = optionTarget().kind;
+    if (kind === 'shape') setOption('fill', !readOption(optionTarget(), 'fill'));
+    return;
+  }
+  if (e.key === '[' || e.key === ']') { e.preventDefault(); adjustSize(e.key === ']' ? 1 : -1); return; }
+
+  if (e.key === 'Escape') {
+    if (state.tool === 'crop') {
+      if (state.cropRect) { state.cropRect = null; updateCropBar(); render(); }
+      else cancelCrop();
+    } else if (state.selected) {
+      state.selected = null;
+      syncOptions();
+      render();
+    } else if (state.tool !== 'select') {
+      setTool('select');
+    }
+    return;
+  }
+  if (e.key === 'Enter' && state.tool === 'crop') { e.preventDefault(); applyCrop(); return; }
+
+  if (state.selected && state.tool === 'select') {
+    if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteShape(state.selected); return; }
+    const step = (e.shiftKey ? 10 : 1) * Math.max(1, screenPx());
+    const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+    if (moves[e.key] && !onSlider) { e.preventDefault(); nudgeSelection(...moves[e.key]); }
+  }
 }

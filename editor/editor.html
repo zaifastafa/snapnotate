@@ -2,15 +2,47 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>Snapnotate Editor</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../icons/icon-32.png">
   <link rel="icon" type="image/png" sizes="128x128" href="../icons/icon-128.png">
   <link rel="stylesheet" href="editor.css">
 </head>
-<body>
-  <aside class="toolbar">
+<body class="is-empty">
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-select" viewBox="0 0 24 24"><path d="M5 4l6 15.5 2.2-6.3 6.3-2.2z"/></symbol>
+      <symbol id="i-pen" viewBox="0 0 24 24"><path d="M20.2 6.8a2.8 2.8 0 0 0-4-4L3.8 15.2a2 2 0 0 0-.5.8L2 20.4a.5.5 0 0 0 .6.6l4.4-1.3a2 2 0 0 0 .8-.5z"/><path d="M14.5 4.5l5 5"/></symbol>
+      <symbol id="i-highlighter" viewBox="0 0 24 24"><path d="M9 11l-6 6v3h9l3-3"/><path d="M22 12l-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></symbol>
+      <symbol id="i-line" viewBox="0 0 24 24"><path d="M5 19L19 5"/></symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M6 18L18 6"/><path d="M8 6h10v10"/></symbol>
+      <symbol id="i-rect" viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="1.5"/></symbol>
+      <symbol id="i-rect-fill" viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="1.5" fill="currentColor"/></symbol>
+      <symbol id="i-ellipse" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9" ry="7"/></symbol>
+      <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 7V4.5h14V7"/><path d="M12 4.5v15"/><path d="M9 19.5h6"/></symbol>
+      <symbol id="i-blur" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M3.5 9.2h17M3.5 14.8h17M9.2 3.5v17M14.8 3.5v17" stroke-width="1.2"/><path d="M3.5 3.5h5.7v5.7H3.5zM14.8 3.5h5.7v5.7h-5.7zM9.2 9.2h5.6v5.6H9.2zM3.5 14.8h5.7v5.7H3.5zM14.8 14.8h5.7v5.7h-5.7z" fill="currentColor" stroke="none" opacity=".55"/></symbol>
+      <symbol id="i-crop" viewBox="0 0 24 24"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></symbol>
+      <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+      <symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></symbol>
+      <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+      <symbol id="i-fit" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"/></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 15V3M7 10l5 5 5-5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></symbol>
+      <symbol id="i-eraser" viewBox="0 0 24 24"><path d="M7 21l-4.3-4.3a2.4 2.4 0 0 1 0-3.4l9.6-9.6a2.4 2.4 0 0 1 3.4 0l5.6 5.6a2.4 2.4 0 0 1 0 3.4L13 21"/><path d="M22 21H7M5 11l9 9"/></symbol>
+      <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></symbol>
+      <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="M21 15l-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M12 7.5v5.5M12 16.5h.01"/></symbol>
+    </defs>
+  </svg>
+
+  <header class="appbar">
     <div class="brand">
-      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+      <svg class="brand-mark" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
         <defs>
           <linearGradient id="brand-hex" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stop-color="#5eead4"/>
@@ -20,99 +52,197 @@
         <polygon points="12,2 21,7 21,17 12,22 3,17 3,7" fill="url(#brand-hex)"/>
         <path d="M9.5 8.5h4.2c.7 0 1.1.5.9 1.1l-.4 1.2h-3.5l1.3 1.4h2.1c1 0 1.6 1 1.2 1.9l-.6 1.4h-4.4c-.7 0-1.1-.5-.9-1.1l.4-1.2h3.5l-1.3-1.4h-2.1c-1 0-1.6-1-1.2-1.9l.8-1.4z" fill="#0f172a"/>
       </svg>
-      <span>Snapnotate</span>
+      <span class="brand-name">Snapnotate</span>
+      <span class="meta" id="meta"></span>
     </div>
 
-    <div class="group">
-      <span class="group-label">Tool</span>
-      <div class="tools">
-        <button data-tool="select" title="Select / move" class="active">✥</button>
-        <button data-tool="pen" title="Pen">✎</button>
-        <button data-tool="highlighter" title="Highlighter">▰</button>
-        <button data-tool="line" title="Line">／</button>
-        <button data-tool="arrow" title="Arrow">➜</button>
-        <button data-tool="rect" title="Rectangle (outline)">▭</button>
-        <button data-tool="rect-fill" title="Rectangle (filled)">■</button>
-        <button data-tool="ellipse" title="Ellipse (outline)">◯</button>
-        <button data-tool="ellipse-fill" title="Ellipse (filled)">●</button>
-        <button data-tool="text" title="Text">T</button>
-        <button data-tool="blur" title="Blur / pixelate">▒</button>
-        <button data-tool="crop" title="Crop">⌗</button>
+    <div class="appbar-center">
+      <div class="cluster" role="group" aria-label="History">
+        <button class="icon-btn" id="undo" data-tip="Undo" data-keys="Ctrl Z" aria-label="Undo" disabled><svg><use href="#i-undo"/></svg></button>
+        <button class="icon-btn" id="redo" data-tip="Redo" data-keys="Ctrl Shift Z" aria-label="Redo" disabled><svg><use href="#i-redo"/></svg></button>
+        <button class="icon-btn" id="clear" data-tip="Clear annotations" aria-label="Clear annotations" disabled><svg><use href="#i-eraser"/></svg></button>
+      </div>
+      <div class="cluster zoom" role="group" aria-label="Zoom">
+        <button class="icon-btn" id="zoomOut" data-tip="Zoom out" data-keys="Ctrl −" aria-label="Zoom out"><svg><use href="#i-minus"/></svg></button>
+        <button class="zoom-value" id="zoomValue" data-tip="Actual size" data-keys="Ctrl 1" aria-label="Zoom to actual size">100%</button>
+        <button class="icon-btn" id="zoomIn" data-tip="Zoom in" data-keys="Ctrl +" aria-label="Zoom in"><svg><use href="#i-plus"/></svg></button>
+        <button class="icon-btn" id="zoomFit" data-tip="Fit to window" data-keys="Ctrl 0" aria-label="Fit to window"><svg><use href="#i-fit"/></svg></button>
       </div>
     </div>
 
-    <div class="group">
-      <span class="group-label">Style</span>
-      <div class="props">
-        <label class="prop">
-          <span>Color</span>
-          <input type="color" id="color" value="#ef4444">
-        </label>
-        <div class="swatches" id="swatches">
-          <button data-color="#ef4444" style="background:#ef4444"></button>
-          <button data-color="#f59e0b" style="background:#f59e0b"></button>
-          <button data-color="#10b981" style="background:#10b981"></button>
-          <button data-color="#0ea5e9" style="background:#0ea5e9"></button>
-          <button data-color="#6366f1" style="background:#6366f1"></button>
-          <button data-color="#111827" style="background:#111827"></button>
-          <button data-color="#ffffff" style="background:#ffffff;border:1px solid #94a3b8"></button>
-        </div>
-        <label class="prop">
-          <span>Width <em id="widthVal">4</em></span>
-          <input type="range" id="width" min="1" max="40" value="4">
-        </label>
-        <label class="prop">
-          <span>Font size</span>
-          <input type="number" id="fontSize" min="8" max="160" value="22">
-        </label>
-        <label class="prop">
-          <span>Blur strength <em id="blurVal">12</em></span>
-          <input type="range" id="blurAmt" min="2" max="40" value="12">
-        </label>
+    <div class="appbar-actions">
+      <button class="icon-btn" id="help" data-tip="Keyboard shortcuts" data-keys="?" aria-label="Keyboard shortcuts"><svg><use href="#i-keyboard"/></svg></button>
+      <button class="btn btn-ghost-danger" id="discard"><svg><use href="#i-trash"/></svg><span>Discard</span></button>
+      <button class="btn" id="copy" data-tip="Copy image" data-keys="Ctrl C"><svg><use href="#i-copy"/></svg><span>Copy</span></button>
+      <button class="btn btn-primary" id="export" data-tip="Download PNG" data-keys="Ctrl S"><svg><use href="#i-download"/></svg><span>Download</span></button>
+    </div>
+  </header>
+
+  <nav class="rail" aria-label="Tools">
+    <div class="tools" role="toolbar" aria-orientation="vertical">
+      <button data-tool="select" data-tip="Select and move" data-keys="V" aria-label="Select and move"><svg><use href="#i-select"/></svg></button>
+      <span class="rail-sep" role="separator"></span>
+      <button data-tool="pen" data-tip="Pen" data-keys="P" aria-label="Pen"><svg><use href="#i-pen"/></svg></button>
+      <button data-tool="highlighter" data-tip="Highlighter" data-keys="H" aria-label="Highlighter"><svg><use href="#i-highlighter"/></svg></button>
+      <button data-tool="line" data-tip="Line" data-keys="L" aria-label="Line"><svg><use href="#i-line"/></svg></button>
+      <button data-tool="arrow" data-tip="Arrow" data-keys="A" aria-label="Arrow"><svg><use href="#i-arrow"/></svg></button>
+      <button data-tool="rect" data-tip="Rectangle" data-keys="R" aria-label="Rectangle"><svg><use href="#i-rect"/></svg></button>
+      <button data-tool="ellipse" data-tip="Ellipse" data-keys="O" aria-label="Ellipse"><svg><use href="#i-ellipse"/></svg></button>
+      <button data-tool="text" data-tip="Text" data-keys="T" aria-label="Text"><svg><use href="#i-text"/></svg></button>
+      <span class="rail-sep" role="separator"></span>
+      <button data-tool="blur" data-tip="Blur or pixelate" data-keys="B" aria-label="Blur or pixelate"><svg><use href="#i-blur"/></svg></button>
+      <button data-tool="crop" data-tip="Crop" data-keys="C" aria-label="Crop"><svg><use href="#i-crop"/></svg></button>
+    </div>
+    <a class="rail-credit" href="https://www.synhex.solutions" target="_blank" rel="noopener noreferrer" data-tip="Built by synhex solutions" aria-label="Built by synhex solutions">
+      <img src="../icons/synhex-mark.png" alt="" width="28" height="28" decoding="async">
+    </a>
+  </nav>
+
+  <main class="stage" id="canvasArea">
+    <div class="stage-inner">
+      <div class="canvas-wrap" id="canvasWrap">
+        <canvas id="canvas"></canvas>
+        <textarea id="textInput" class="text-overlay" hidden spellcheck="false" wrap="off" autocapitalize="off" autocorrect="off" aria-label="Annotation text"></textarea>
       </div>
     </div>
 
-    <div class="group">
-      <span class="group-label">History</span>
-      <div class="row">
-        <button id="undo" title="Undo (Ctrl+Z)">↶ Undo</button>
-        <button id="redo" title="Redo (Ctrl+Y)">↷ Redo</button>
-      </div>
-      <div class="row">
-        <button id="clear" title="Clear all annotations">Clear</button>
-        <button id="discard" class="danger" title="Discard the capture, delete from local storage, and close the tab">Discard</button>
-      </div>
-    </div>
-
-    <div class="group">
-      <span class="group-label">Export</span>
-      <div class="row">
-        <button id="copy" title="Copy to clipboard">Copy</button>
-        <button id="export" class="primary" title="Export PNG (full resolution)">Export PNG</button>
-      </div>
-      <div class="meta" id="meta"></div>
-    </div>
-
-    <div class="dev-credit">
-      <span>built by</span>
-      <a href="https://www.synhex.solutions" target="_blank" rel="noopener noreferrer" title="synhex.solutions">
-        <img src="../icons/synhex-wordmark.png" alt="synhex solutions" width="180" height="66" loading="lazy" decoding="async">
-      </a>
-    </div>
-  </aside>
-
-  <main class="canvas-area" id="canvasArea">
-    <div class="canvas-wrap" id="canvasWrap">
-      <canvas id="canvas"></canvas>
-      <textarea id="textInput" class="text-overlay" hidden spellcheck="false" wrap="off" autocapitalize="off" autocorrect="off"></textarea>
-    </div>
+    <section class="empty" id="empty" hidden>
+      <div class="empty-icon"><svg><use href="#i-image"/></svg></div>
+      <h1 id="emptyTitle">No capture to edit</h1>
+      <p id="emptyText">Use the Snapnotate button in the toolbar to take a screenshot. You can also paste an image here or drop a file.</p>
+      <p class="empty-keys"><kbd>Ctrl</kbd> <kbd>V</kbd> to paste</p>
+    </section>
   </main>
 
-  <div class="crop-bar" id="cropBar" hidden>
-    <span>Drag a crop area, then confirm.</span>
-    <button id="cropApply" class="primary">Apply crop</button>
-    <button id="cropCancel">Cancel</button>
+  <div class="dock" id="dock" aria-label="Tool options">
+    <div class="dock-panel" id="optionsBar">
+      <div class="opt" data-opt="color">
+        <div class="swatches" id="swatches" role="radiogroup" aria-label="Color">
+          <button role="radio" data-color="#ef4444" style="--sw:#ef4444" aria-label="Red"></button>
+          <button role="radio" data-color="#f59e0b" style="--sw:#f59e0b" aria-label="Amber"></button>
+          <button role="radio" data-color="#10b981" style="--sw:#10b981" aria-label="Green"></button>
+          <button role="radio" data-color="#0ea5e9" style="--sw:#0ea5e9" aria-label="Blue"></button>
+          <button role="radio" data-color="#8b5cf6" style="--sw:#8b5cf6" aria-label="Violet"></button>
+          <button role="radio" data-color="#111827" style="--sw:#111827" aria-label="Black"></button>
+          <button role="radio" data-color="#ffffff" style="--sw:#ffffff" aria-label="White"></button>
+        </div>
+        <label class="custom-color" data-tip="Custom color">
+          <input type="color" id="color" value="#ef4444" aria-label="Custom color">
+        </label>
+      </div>
+
+      <div class="opt" data-opt="fill">
+        <div class="segmented" role="radiogroup" aria-label="Shape style">
+          <button role="radio" data-fill="false" data-tip="Outline" data-keys="F" aria-label="Outline"><svg><use href="#i-rect"/></svg></button>
+          <button role="radio" data-fill="true" data-tip="Filled" data-keys="F" aria-label="Filled"><svg><use href="#i-rect-fill"/></svg></button>
+        </div>
+      </div>
+
+      <label class="opt opt-range" data-opt="width">
+        <span class="opt-label">Stroke</span>
+        <input type="range" id="width" min="1" max="40" value="4">
+        <output id="widthVal">4</output>
+      </label>
+
+      <label class="opt opt-range" data-opt="fontSize">
+        <span class="opt-label">Size</span>
+        <input type="range" id="fontSize" min="8" max="160" value="22">
+        <output id="fontSizeVal">22</output>
+      </label>
+
+      <div class="opt" data-opt="blurMode">
+        <div class="segmented segmented-text" role="radiogroup" aria-label="Redaction style">
+          <button role="radio" data-blur-mode="pixelate">Pixelate</button>
+          <button role="radio" data-blur-mode="blur">Blur</button>
+        </div>
+      </div>
+
+      <label class="opt opt-range" data-opt="blurAmt">
+        <span class="opt-label">Strength</span>
+        <input type="range" id="blurAmt" min="2" max="40" value="12">
+        <output id="blurVal">12</output>
+      </label>
+
+      <div class="opt" data-opt="delete">
+        <button class="icon-btn icon-btn-danger" id="deleteSelected" data-tip="Delete" data-keys="Del" aria-label="Delete selected annotation"><svg><use href="#i-trash"/></svg></button>
+      </div>
+
+      <p class="opt opt-hint" data-opt="hint" id="optHint"></p>
+    </div>
+
+    <div class="dock-panel crop-bar" id="cropBar" hidden>
+      <span class="crop-size" id="cropSize">Drag to choose the area to keep</span>
+      <button class="btn" id="cropCancel"><svg><use href="#i-x"/></svg><span>Cancel</span></button>
+      <button class="btn btn-primary" id="cropApply" disabled><svg><use href="#i-check"/></svg><span>Apply crop</span></button>
+    </div>
   </div>
+
+  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+  <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+
+  <dialog class="dialog" id="discardDialog" aria-labelledby="discardTitle">
+    <form method="dialog">
+      <h2 id="discardTitle">Discard this capture?</h2>
+      <p>The screenshot and your annotations are deleted from this browser and the tab closes. You cannot undo this.</p>
+      <div class="dialog-actions">
+        <button class="btn" value="cancel" autofocus>Keep editing</button>
+        <button class="btn btn-danger" value="discard">Discard capture</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="dialog dialog-wide" id="helpDialog" aria-labelledby="helpTitle">
+    <form method="dialog">
+      <div class="dialog-head">
+        <h2 id="helpTitle">Keyboard shortcuts</h2>
+        <button class="icon-btn" value="close" aria-label="Close"><svg><use href="#i-x"/></svg></button>
+      </div>
+      <div class="shortcuts">
+        <section>
+          <h3>Tools</h3>
+          <dl>
+            <div><dt>Select and move</dt><dd><kbd>V</kbd></dd></div>
+            <div><dt>Pen</dt><dd><kbd>P</kbd></dd></div>
+            <div><dt>Highlighter</dt><dd><kbd>H</kbd></dd></div>
+            <div><dt>Line</dt><dd><kbd>L</kbd></dd></div>
+            <div><dt>Arrow</dt><dd><kbd>A</kbd></dd></div>
+            <div><dt>Rectangle</dt><dd><kbd>R</kbd></dd></div>
+            <div><dt>Ellipse</dt><dd><kbd>O</kbd></dd></div>
+            <div><dt>Text</dt><dd><kbd>T</kbd></dd></div>
+            <div><dt>Blur or pixelate</dt><dd><kbd>B</kbd></dd></div>
+            <div><dt>Crop</dt><dd><kbd>C</kbd></dd></div>
+          </dl>
+        </section>
+        <section>
+          <h3>Drawing</h3>
+          <dl>
+            <div><dt>Straight angle, square or circle</dt><dd><kbd>Shift</kbd> + drag</dd></div>
+            <div><dt>Thinner or thicker</dt><dd><kbd>[</kbd> <kbd>]</kbd></dd></div>
+            <div><dt>Resize with the wheel</dt><dd><kbd>Alt</kbd> + scroll</dd></div>
+            <div><dt>Outline or filled shape</dt><dd><kbd>F</kbd></dd></div>
+            <div><dt>Edit text</dt><dd>Double-click</dd></div>
+            <div><dt>New line in text</dt><dd><kbd>Shift</kbd> <kbd>Enter</kbd></dd></div>
+            <div><dt>Delete selection</dt><dd><kbd>Del</kbd></dd></div>
+            <div><dt>Nudge selection</dt><dd><kbd>←</kbd> <kbd>↑</kbd> <kbd>→</kbd> <kbd>↓</kbd></dd></div>
+          </dl>
+        </section>
+        <section>
+          <h3>View and file</h3>
+          <dl>
+            <div><dt>Pan</dt><dd><kbd>Space</kbd> + drag</dd></div>
+            <div><dt>Zoom</dt><dd><kbd>Ctrl</kbd> + scroll</dd></div>
+            <div><dt>Fit to window</dt><dd><kbd>Ctrl</kbd> <kbd>0</kbd></dd></div>
+            <div><dt>Actual size</dt><dd><kbd>Ctrl</kbd> <kbd>1</kbd></dd></div>
+            <div><dt>Undo</dt><dd><kbd>Ctrl</kbd> <kbd>Z</kbd></dd></div>
+            <div><dt>Redo</dt><dd><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Z</kbd></dd></div>
+            <div><dt>Copy image</dt><dd><kbd>Ctrl</kbd> <kbd>C</kbd></dd></div>
+            <div><dt>Download PNG</dt><dd><kbd>Ctrl</kbd> <kbd>S</kbd></dd></div>
+          </dl>
+        </section>
+      </div>
+      <p class="dialog-foot">Built by <a href="https://www.synhex.solutions" target="_blank" rel="noopener noreferrer">synhex solutions</a></p>
+    </form>
+  </dialog>
 
   <script src="editor.js"></script>
 </body>
