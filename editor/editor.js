@@ -948,20 +948,28 @@ function updateCropBar() {
     : 'Drag to choose the area to keep';
 }
 
+let cropInProgress = false;
+
 function applyCrop() {
   const r = state.cropRect && norm(state.cropRect);
-  if (!r || r.w < 4 || r.h < 4) return;
+  // Encoding is async; a second Enter or click during it must not crop twice.
+  if (cropInProgress || !r || r.w < 4 || r.h < 4) return;
+  cropInProgress = true;
+  $('cropApply').disabled = true;
+  const done = () => { cropInProgress = false; updateCropBar(); };
   const x = Math.round(r.x), y = Math.round(r.y), w = Math.round(r.w), h = Math.round(r.h);
   const cropped = document.createElement('canvas');
   cropped.width = w;
   cropped.height = h;
   cropped.getContext('2d').drawImage(bakeFinal(), x, y, w, h, 0, 0, w, h);
   cropped.toBlob(blob => {
-    if (!blob) { toast('Crop failed. Try a smaller area.', { error: true }); return; }
+    if (!blob) { done(); toast('Crop failed. Try a smaller area.', { error: true }); return; }
     const url = URL.createObjectURL(blob);
     const img = new Image();
+    img.onerror = () => { URL.revokeObjectURL(url); done(); toast('Crop failed. Try a smaller area.', { error: true }); };
     img.onload = () => {
       URL.revokeObjectURL(url);
+      done();
       const op = { kind: 'crop', prevImage: state.image, prevShapes: state.shapes, newImage: img };
       state.selected = null;
       applyOp(op, true);
