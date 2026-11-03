@@ -27,7 +27,7 @@ A Chrome extension for taking screenshots and marking them up without leaving th
     </td>
     <td align="center" width="33%">
       <h3>Full page</h3>
-      <p>Scroll-and-stitch the whole document at native resolution. Fixed headers and sticky banners get hidden during capture so they don't repeat.</p>
+      <p>Scroll-and-stitch the whole document at native resolution. Fixed headers and sticky banners show up once at the top instead of repeating down the page. The toolbar badge counts up while it works.</p>
       <code>Alt</code> + <code>Shift</code> + <code>F</code>
     </td>
   </tr>
@@ -35,16 +35,21 @@ A Chrome extension for taking screenshots and marking them up without leaving th
 
 ## The annotation toolkit
 
-| | Tool | What you do with it |
-| :-: | --- | --- |
-| ✎ | Pen and highlighter | Freehand strokes for circling and underlining. Highlighter lays semi-transparent ink so what's underneath still reads. |
-| ⟶ | Line, arrow, rectangle, ellipse | Straight shapes with one drag. Hold and pull to size. |
-| T | Text | Click to drop an inline editor at the spot. Type and the box grows with your text. Scroll to size the font live so you can see it land at the right scale. |
-| ▒ | Blur | Cover sensitive areas. The strength slider is its own setting, so a heavy blur on a face doesn't change your stroke widths. |
-| ⌗ | Crop | Drag a frame, fine-tune, then commit from a floating bar at the bottom. Undo brings the original capture back. |
-| ↖ | Select | Move text annotations after they're placed. Hover and the cursor switches to grab. |
+Tools sit in a rail on the left. A bar at the bottom shows only the settings for the tool you're holding, so the pen shows color and stroke, and text shows color and size.
 
-The wheel is your size dial. Whatever tool you're holding, scrolling resizes it. <code>Ctrl</code> + scroll zooms the canvas under the cursor instead. <code>Ctrl</code> + <code>Z</code> walks back through everything, including the crop step.
+| Key | Tool | What you do with it |
+| :-: | --- | --- |
+| <code>P</code> <code>H</code> | Pen and highlighter | Freehand strokes for circling and underlining. Highlighter lays semi-transparent ink so what's underneath still reads. |
+| <code>L</code> <code>A</code> | Line and arrow | One drag. Hold <code>Shift</code> to snap to 45 degree angles. |
+| <code>R</code> <code>O</code> | Rectangle and ellipse | Outline or filled, toggled with <code>F</code>. Hold <code>Shift</code> for a perfect square or circle. |
+| <code>T</code> | Text | Click to type in place. The box grows as you write. Click existing text to edit it. |
+| <code>B</code> | Pixelate or blur | Cover emails, names and tokens. Pixelate is the default because it can't be reversed the way a light blur sometimes can. |
+| <code>C</code> | Crop | Drag a frame, then move it or pull its edges. <code>Enter</code> applies it. Undo brings the original capture back. |
+| <code>V</code> | Select | Click any annotation to move it, recolor it or resize its stroke. Arrow keys nudge, <code>Delete</code> removes, double-click edits text. |
+
+The mouse wheel scrolls, so long full-page captures are easy to move around. <code>Ctrl</code> + scroll zooms under the cursor, and <code>Space</code> + drag pans. <code>Ctrl</code> + <code>Z</code> walks back through everything, including crops and clears. Press <code>?</code> in the editor for the full list of shortcuts.
+
+The editor follows your system's light or dark theme. If you open it without a capture, paste or drop any image to mark it up.
 
 ## A typical run
 
@@ -71,13 +76,17 @@ The wheel is your size dial. Whatever tool you're holding, scrolling resizes it.
 | --- | :-- |
 | Capture region | <code>Alt</code> + <code>Shift</code> + <code>S</code> |
 | Capture full page | <code>Alt</code> + <code>Shift</code> + <code>F</code> |
-| Resize active tool | scroll |
+| Thinner or thicker | <code>[</code> / <code>]</code>, or <code>Alt</code> + scroll |
 | Zoom canvas | <code>Ctrl</code> + scroll |
-| Reset zoom | <code>Ctrl</code> + <code>0</code> |
-| Undo / redo | <code>Ctrl</code> + <code>Z</code> / <code>Ctrl</code> + <code>Y</code> |
-| Save PNG | <code>Ctrl</code> + <code>S</code> |
-| Cancel crop or text | <code>Esc</code> |
-| Commit text | <code>Enter</code> |
+| Fit to window / actual size | <code>Ctrl</code> + <code>0</code> / <code>Ctrl</code> + <code>1</code> |
+| Pan | <code>Space</code> + drag |
+| Undo / redo | <code>Ctrl</code> + <code>Z</code> / <code>Ctrl</code> + <code>Shift</code> + <code>Z</code> |
+| Copy image | <code>Ctrl</code> + <code>C</code> |
+| Download PNG | <code>Ctrl</code> + <code>S</code> |
+| Commit text | <code>Enter</code> (<code>Shift</code> + <code>Enter</code> for a new line) |
+| Cancel crop, text or selection | <code>Esc</code> |
+
+You can rebind the two capture shortcuts from the popup's "Change shortcuts" link. The popup always shows whatever you set.
 
 ## Privacy
 
