@@ -561,6 +561,7 @@ function constrainLine(x1, y1, x2, y2) {
 /* ---------- History ---------- */
 
 function pushHistory(op) {
+  flushPendingStyle();
   state.history.push(op);
   state.redo = [];
   state.version++;
@@ -604,6 +605,7 @@ function applyOp(op, forward) {
 }
 
 function undo() {
+  flushPendingStyle();
   if (state.textPending) closeTextInput();
   const op = state.history.pop();
   if (!op) return;
@@ -614,6 +616,7 @@ function undo() {
 }
 
 function redo() {
+  flushPendingStyle();
   if (state.textPending) closeTextInput();
   const op = state.redo.pop();
   if (!op) return;
@@ -1089,6 +1092,12 @@ function commitPendingStyle() {
   const after = p.shape[p.key];
   if (after === p.before) return;
   pushHistory({ kind: 'style', shape: p.shape, before: { [p.key]: p.before }, after: { [p.key]: after } });
+}
+
+// Writes any pending style edit to history now, so it lands before the next history change.
+function flushPendingStyle() {
+  clearTimeout(adjustSize.timer);
+  commitPendingStyle();
 }
 
 function adjustSize(dir) {
