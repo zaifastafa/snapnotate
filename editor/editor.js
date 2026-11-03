@@ -310,7 +310,7 @@ function drawBlurRegion(c, s) {
   c.beginPath();
   c.rect(x, y, w, h);
   c.clip();
-  c.drawImage(off, x - pad, y - pad);
+  c.drawImage(off, sx, sy);
   c.restore();
 }
 
