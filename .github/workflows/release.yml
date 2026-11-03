@@ -67,7 +67,8 @@ jobs:
             icons/icon-32.png \
             icons/icon-48.png \
             icons/icon-128.png \
-            icons/synhex-wordmark.png
+            icons/synhex-wordmark.png \
+            icons/synhex-mark.png
           echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
           ls -lh "$ZIP"
 
