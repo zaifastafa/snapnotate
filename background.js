@@ -44,6 +44,27 @@ async function idbDeleteIfOwnedBy(tabId) {
       req.onsuccess = () => { if (req.result && req.result.tabId === tabId) store.delete(IDB_KEY); };
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+// Moves ownership of the stored capture to a new tab id, in one transaction.
+async function idbTransferOwner(fromTabId, toTabId) {
+  const db = await openDb();
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      const store = tx.objectStore(IDB_STORE);
+      const req = store.get(IDB_KEY);
+      req.onsuccess = () => {
+        if (req.result && req.result.tabId === fromTabId) store.put({ ...req.result, tabId: toTabId }, IDB_KEY);
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
     });
   } finally {
     db.close();
@@ -55,6 +76,12 @@ async function idbDeleteIfOwnedBy(tabId) {
 // A capture lives only as long as its editor tab. Reloading the tab keeps it; closing it deletes it.
 chrome.tabs.onRemoved.addListener((tabId) => {
   idbDeleteIfOwnedBy(tabId).catch(e => console.error('snapnotate cleanup failed', e));
+});
+
+// Chrome gives a tab a new id when it replaces it (for example when it discards a background
+// tab to save memory). Ownership follows the tab, so closing it later still deletes the capture.
+chrome.tabs.onReplaced.addListener((addedTabId, removedTabId) => {
+  idbTransferOwner(removedTabId, addedTabId).catch(e => console.error('snapnotate owner transfer failed', e));
 });
 
 // An editor tab open when the browser quit never fires onRemoved, so leftovers go at startup.
