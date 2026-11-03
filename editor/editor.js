@@ -1442,12 +1442,26 @@ function isTypingTarget(el) {
   return el === textInput || (el && (el.isContentEditable || (el.tagName === 'INPUT' && !['range', 'color', 'button'].includes(el.type))));
 }
 
+// Records which controls got focus from the keyboard (Tab, arrows) and not from a pointer.
+const keyboardFocused = new WeakSet();
+let lastInputWasKeyboard = false;
+window.addEventListener('keydown', () => { lastInputWasKeyboard = true; }, true);
+window.addEventListener('pointerdown', () => { lastInputWasKeyboard = false; }, true);
+document.addEventListener('focusin', e => {
+  if (lastInputWasKeyboard) keyboardFocused.add(e.target);
+  else keyboardFocused.delete(e.target);
+});
+
 function onKeyDown(e) {
   if (document.querySelector('dialog[open]')) return;
   if (e.target === textInput) return;
   if (isTypingTarget(e.target)) return;
   const mod = e.ctrlKey || e.metaKey;
   const key = e.key.toLowerCase();
+
+  // Space and Enter activate a control that received focus from the keyboard.
+  // A control focused by a click does not take them, so Space still pans after a button click.
+  if (keyboardFocused.has(e.target) && (e.code === 'Space' || e.key === 'Enter')) return;
 
   if (e.code === 'Space' && !mod) {
     e.preventDefault();
