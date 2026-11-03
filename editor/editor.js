@@ -1484,6 +1484,19 @@ function isTypingTarget(el) {
   return el === textInput || (el && (el.isContentEditable || (el.tagName === 'INPUT' && !['range', 'color', 'button'].includes(el.type))));
 }
 
+// Shortcut letters use the typed character on Latin layouts (so AZERTY "A" is the arrow tool).
+// On other layouts (Cyrillic, Greek, Hebrew and similar) the character is not a Latin letter,
+// so the physical key position from e.code is used instead.
+const CODE_KEYS = { BracketLeft: '[', BracketRight: ']', Equal: '=', Minus: '-', NumpadAdd: '+', NumpadSubtract: '-' };
+
+function shortcutKey(e) {
+  const typed = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (/^[a-z0-9[\]=+\-_]$/.test(typed)) return typed;
+  if (/^Key[A-Z]$/.test(e.code)) return e.code.slice(3).toLowerCase();
+  if (/^(Digit|Numpad)[0-9]$/.test(e.code)) return e.code.slice(-1);
+  return CODE_KEYS[e.code] || typed;
+}
+
 // Records which controls got focus from the keyboard (Tab, arrows) and not from a pointer.
 const keyboardFocused = new WeakSet();
 let lastInputWasKeyboard = false;
@@ -1499,7 +1512,7 @@ function onKeyDown(e) {
   if (e.target === textInput) return;
   if (isTypingTarget(e.target)) return;
   const mod = e.ctrlKey || e.metaKey;
-  const key = e.key.toLowerCase();
+  const key = shortcutKey(e);
 
   // Space and Enter activate a control that received focus from the keyboard.
   // A control focused by a click does not take them, so Space still pans after a button click.
@@ -1525,14 +1538,14 @@ function onKeyDown(e) {
   if (!state.image || e.altKey) return;
 
   const onSlider = e.target && e.target.type === 'range';
-  if (e.key === '?') { e.preventDefault(); $('helpDialog').showModal(); return; }
+  if (e.key === '?' || (e.shiftKey && e.code === 'Slash')) { e.preventDefault(); $('helpDialog').showModal(); return; }
   if (TOOL_KEYS[key] && !e.shiftKey) { e.preventDefault(); setTool(TOOL_KEYS[key]); return; }
   if (key === 'f') {
     const kind = optionTarget().kind;
     if (kind === 'shape') setOption('fill', !readOption(optionTarget(), 'fill'));
     return;
   }
-  if (e.key === '[' || e.key === ']') { e.preventDefault(); adjustSize(e.key === ']' ? 1 : -1); return; }
+  if (key === '[' || key === ']') { e.preventDefault(); adjustSize(key === ']' ? 1 : -1); return; }
 
   if (e.key === 'Escape') {
     if (state.tool === 'crop') {
