@@ -36,7 +36,17 @@ async function idbRequest(mode, fn) {
 
 const idbGet = (key) => idbRequest('readonly', store => store.get(key));
 const idbPut = (key, value) => idbRequest('readwrite', store => store.put(value, key));
-const idbDelete = (key) => idbRequest('readwrite', store => store.delete(key));
+// Deletes the stored capture only if it is still the one this tab loaded. A newer capture,
+// opened in another editor tab, is kept.
+function deleteOwnCapture() {
+  const ts = state.captureTs;
+  if (ts == null) return Promise.resolve();
+  return idbRequest('readwrite', store => {
+    const req = store.get(IDB_KEY);
+    req.onsuccess = () => { if (req.result && req.result.ts === ts) store.delete(IDB_KEY); };
+    return req;
+  });
+}
 
 const DEFAULT_PREFS = { color: '#ef4444', width: 4, fontSize: 22, blurAmt: 12, blurMode: 'pixelate', fill: false };
 
@@ -69,7 +79,8 @@ const state = {
   scale: 1,
   fitMode: 'auto',
   cropRect: null,
-  textPending: null
+  textPending: null,
+  captureTs: null
 };
 
 const MIN_SCALE = 0.05;
@@ -122,6 +133,7 @@ async function init() {
     showEmpty();
     return;
   }
+  state.captureTs = data.ts;
   claimCapture(data.ts);
   try {
     await loadImageBlob(data.blob);
@@ -1352,7 +1364,7 @@ async function exportPngNow() {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1500);
   state.savedVersion = state.version;
-  idbDelete(IDB_KEY).catch(() => {});
+  deleteOwnCapture().catch(() => {});
   toast(`Downloaded ${name}`);
 }
 
@@ -1362,7 +1374,7 @@ async function copyNow() {
   try {
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
     state.savedVersion = state.version;
-    idbDelete(IDB_KEY).catch(() => {});
+    deleteOwnCapture().catch(() => {});
     toast('Copied to clipboard');
   } catch (e) {
     toast(`Copy failed: ${errorText(e)}`, { error: true });
@@ -1370,7 +1382,7 @@ async function copyNow() {
 }
 
 async function discardCapture() {
-  try { await idbDelete(IDB_KEY); } catch (_) {}
+  try { await deleteOwnCapture(); } catch (_) {}
   skipUnloadWarning = true;
   try {
     const tab = await chrome.tabs.getCurrent();
@@ -1394,7 +1406,8 @@ async function openExternalImage(file) {
     state.version = state.savedVersion = 0;
     updateChrome();
     const tabId = await currentTabId();
-    idbPut(IDB_KEY, { blob: file, ts: Date.now(), tabId }).catch(() => {});
+    state.captureTs = Date.now();
+    idbPut(IDB_KEY, { blob: file, ts: state.captureTs, tabId }).catch(() => {});
   } catch (_) {
     toast('Could not open that image.', { error: true });
   }
