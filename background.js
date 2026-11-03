@@ -194,22 +194,63 @@ async function captureFullPageInner(tab) {
     window.__snapnotateFullPage = state;
     // Smooth scrolling would make each frame land mid-animation.
     doc.style.scrollBehavior = 'auto';
-    // The page scrollbar would otherwise be baked into every stitched frame.
+    const pageHeight = Math.max(body ? body.scrollHeight : 0, doc.scrollHeight, body ? body.offsetHeight : 0, doc.offsetHeight);
+
+    // App-style pages keep the document still and scroll an inner panel. When the document
+    // does not scroll, the largest scrollable element that fills a good part of the viewport is used.
+    let scroller = null;
+    if (pageHeight <= window.innerHeight + 1) {
+      let bestArea = 0;
+      for (const el of document.querySelectorAll('body *')) {
+        if (el.scrollHeight <= el.clientHeight + 1 || el.clientHeight < window.innerHeight * 0.3) continue;
+        const overflow = getComputedStyle(el).overflowY;
+        if (overflow !== 'auto' && overflow !== 'scroll' && overflow !== 'overlay') continue;
+        const area = el.clientWidth * el.clientHeight;
+        if (area > bestArea) { bestArea = area; scroller = el; }
+      }
+    }
+
+    // Scrollbars would otherwise be baked into every stitched frame.
     const style = document.createElement('style');
-    style.textContent = 'html { scrollbar-width: none !important; } html::-webkit-scrollbar { display: none !important; }';
+    style.textContent = 'html, [data-snapnotate-scroller] { scrollbar-width: none !important; } '
+      + 'html::-webkit-scrollbar, [data-snapnotate-scroller]::-webkit-scrollbar { display: none !important; }';
     doc.appendChild(style);
     state.style = style;
+
+    const base = { viewportHeight: window.innerHeight, viewportWidth: window.innerWidth };
+    if (!scroller) return { ...base, mode: 'window', scrollHeight: pageHeight };
+
+    state.scroller = scroller;
+    state.scrollerTop = scroller.scrollTop;
+    state.scrollerBehavior = scroller.style.scrollBehavior;
+    scroller.style.scrollBehavior = 'auto';
+    scroller.setAttribute('data-snapnotate-scroller', '');
+    const r = scroller.getBoundingClientRect();
+    const bg = [body, doc].map(n => n && getComputedStyle(n).backgroundColor)
+      .find(c => c && c !== 'transparent' && !/rgba\(.*,\s*0\)$/.test(c));
     return {
-      scrollHeight: Math.max(body ? body.scrollHeight : 0, doc.scrollHeight, body ? body.offsetHeight : 0, doc.offsetHeight),
-      viewportHeight: window.innerHeight,
-      viewportWidth: window.innerWidth
+      ...base,
+      mode: 'element',
+      scrollHeight: scroller.scrollHeight,
+      clientHeight: scroller.clientHeight,
+      rect: {
+        left: r.left + scroller.clientLeft,
+        top: r.top + scroller.clientTop,
+        width: scroller.clientWidth,
+        height: scroller.clientHeight
+      },
+      background: bg || '#ffffff'
     };
   });
 
   const { scrollHeight, viewportHeight } = meta;
+  const step = meta.mode === 'element' ? meta.clientHeight : viewportHeight;
   const positions = [];
-  for (let p = 0; p + viewportHeight < scrollHeight; p += viewportHeight) positions.push(p);
-  positions.push(Math.max(0, scrollHeight - viewportHeight));
+  for (let p = 0; p + step < scrollHeight; p += step) positions.push(p);
+  positions.push(Math.max(0, scrollHeight - step));
+  // Element mode: the output is the first screen, stretched by the panel's hidden content.
+  const extra = meta.mode === 'element' ? scrollHeight - meta.clientHeight : 0;
+  const outputHeight = meta.mode === 'element' ? viewportHeight + extra : scrollHeight;
 
   let stitch = null;
   try {
@@ -222,12 +263,18 @@ async function captureFullPageInner(tab) {
         if (hideFixed && state && !state.hiddenApplied) {
           state.hiddenApplied = true;
           for (const el of document.querySelectorAll('body *')) {
+            // The scrolling panel and its containers must stay visible, even when fixed.
+            if (state.scroller && el.contains(state.scroller)) continue;
             const pos = getComputedStyle(el).position;
             if (pos === 'fixed' || pos === 'sticky') {
               state.hidden.push({ el, value: el.style.getPropertyValue('visibility'), priority: el.style.getPropertyPriority('visibility') });
               el.style.setProperty('visibility', 'hidden', 'important');
             }
           }
+        }
+        if (state.scroller) {
+          state.scroller.scrollTop = y;
+          return state.scroller.scrollTop;
         }
         window.scrollTo({ left: 0, top: y, behavior: 'instant' });
         return window.scrollY;
@@ -236,9 +283,20 @@ async function captureFullPageInner(tab) {
       const url = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
       const bm = await createImageBitmap(await (await fetch(url)).blob());
       // Each frame is drawn into the output and released at once, so memory stays at one frame.
-      if (!stitch) stitch = createStitchCanvas(bm.width, meta.viewportWidth, scrollHeight);
-      const dy = Math.round(actualY * stitch.pxPerCss * stitch.scaleDown);
-      stitch.ctx.drawImage(bm, 0, 0, bm.width, bm.height, 0, dy, Math.round(bm.width * stitch.scaleDown), Math.round(bm.height * stitch.scaleDown));
+      if (!stitch) stitch = createStitchCanvas(bm.width, meta.viewportWidth, outputHeight, meta.background);
+      const vw = meta.viewportWidth;
+      if (meta.mode === 'window') {
+        stitch.draw(bm, 0, 0, vw, viewportHeight, 0, actualY);
+      } else if (i === 0) {
+        // The first screen gives everything around the panel; what sits below the panel
+        // moves down by the panel's hidden height.
+        const bottom = meta.rect.top + meta.rect.height;
+        stitch.draw(bm, 0, 0, vw, bottom, 0, actualY);
+        stitch.draw(bm, 0, bottom, vw, viewportHeight - bottom, 0, bottom + extra);
+      } else {
+        const r = meta.rect;
+        stitch.draw(bm, r.left, r.top, r.width, r.height, r.left, r.top + actualY);
+      }
       bm.close();
     }
   } finally {
@@ -250,6 +308,11 @@ async function captureFullPageInner(tab) {
         else el.style.removeProperty('visibility');
       }
       if (state.style) state.style.remove();
+      if (state.scroller) {
+        state.scroller.scrollTop = state.scrollerTop;
+        state.scroller.style.scrollBehavior = state.scrollerBehavior;
+        state.scroller.removeAttribute('data-snapnotate-scroller');
+      }
       window.scrollTo({ left: state.scrollX, top: state.scrollY, behavior: 'instant' });
       document.documentElement.style.scrollBehavior = state.htmlScrollBehavior;
       delete window.__snapnotateFullPage;
@@ -261,12 +324,25 @@ async function captureFullPageInner(tab) {
   await openEditor(await blobToDataUrl(await stitch.canvas.convertToBlob({ type: 'image/png' })));
 }
 
-function createStitchCanvas(frameW, viewportWidth, scrollHeight) {
+// Output canvas for a full-page capture. draw() copies a rectangle of a frame, in CSS pixels,
+// to a position in the output, also in CSS pixels.
+function createStitchCanvas(frameW, viewportWidth, heightCss, background) {
   const pxPerCss = frameW / viewportWidth;
-  const naturalH = Math.round(scrollHeight * pxPerCss);
+  const naturalH = Math.round(heightCss * pxPerCss);
   const scaleDown = Math.min(1, MAX_CANVAS_DIM / naturalH, MAX_CANVAS_DIM / frameW);
   const canvas = new OffscreenCanvas(Math.round(frameW * scaleDown), Math.round(naturalH * scaleDown));
-  return { canvas, ctx: canvas.getContext('2d'), pxPerCss, scaleDown };
+  const ctx = canvas.getContext('2d');
+  if (background) {
+    ctx.fillStyle = background;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+  const src = (v) => Math.round(v * pxPerCss);
+  const dst = (v) => Math.round(v * pxPerCss * scaleDown);
+  const draw = (bm, sx, sy, sw, sh, dx, dy) => {
+    if (sw <= 0 || sh <= 0) return;
+    ctx.drawImage(bm, src(sx), src(sy), src(sw), src(sh), dst(dx), dst(dy), dst(sw), dst(sh));
+  };
+  return { canvas, draw };
 }
 
 /* ---------- Editor hand-off ---------- */
