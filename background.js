@@ -278,10 +278,13 @@ async function captureFullPageInner(tab) {
   });
 
   const { scrollHeight, viewportHeight } = meta;
-  const step = meta.mode === 'element' ? meta.clientHeight : viewportHeight;
+  const view = meta.mode === 'element' ? meta.clientHeight : viewportHeight;
+  // Frames overlap by 1 CSS px. The reported viewport height is rounded and can exceed what
+  // the screenshot shows by a fraction of a pixel, which would otherwise leave gaps.
+  const step = Math.max(1, view - 1);
   const positions = [];
-  for (let p = 0; p + step < scrollHeight; p += step) positions.push(p);
-  positions.push(Math.max(0, scrollHeight - step));
+  for (let p = 0; p + view < scrollHeight; p += step) positions.push(p);
+  positions.push(Math.max(0, scrollHeight - view));
   // Element mode: the output is the first screen, stretched by the panel's hidden content.
   const extra = meta.mode === 'element' ? scrollHeight - meta.clientHeight : 0;
   const outputHeight = meta.mode === 'element' ? viewportHeight + extra : scrollHeight;
@@ -355,7 +358,7 @@ async function captureFullPageInner(tab) {
 
   notifyPopup({ type: 'CAPTURE_PROGRESS', done: positions.length, total: positions.length });
 
-  await openEditor(await blobToDataUrl(await stitch.canvas.convertToBlob({ type: 'image/png' })));
+  await openEditor(await blobToDataUrl(await stitch.finish().convertToBlob({ type: 'image/png' })));
 }
 
 // Output canvas for a full-page capture. draw() copies a rectangle of a frame, in CSS pixels,
@@ -372,11 +375,27 @@ function createStitchCanvas(frameW, viewportWidth, heightCss, background) {
   }
   const src = (v) => Math.round(v * pxPerCss);
   const dst = (v) => Math.round(v * pxPerCss * scaleDown);
+  let paintedBottom = 0;
+  // The source is clamped to the pixels the screenshot really has: at non-integer scales the
+  // reported viewport size can be a fraction of a pixel larger than the image. Destination
+  // edges are rounded (not origin and size separately) so adjacent slices meet exactly.
   const draw = (bm, sx, sy, sw, sh, dx, dy) => {
-    if (sw <= 0 || sh <= 0) return;
-    ctx.drawImage(bm, src(sx), src(sy), src(sw), src(sh), dst(dx), dst(dy), dst(sw), dst(sh));
+    const sx0 = src(sx), sy0 = src(sy);
+    const sx1 = Math.min(src(sx + sw), bm.width), sy1 = Math.min(src(sy + sh), bm.height);
+    if (sx1 <= sx0 || sy1 <= sy0) return;
+    const dx0 = dst(dx), dy0 = dst(dy);
+    const dx1 = dst(dx + (sx1 - sx0) / pxPerCss), dy1 = dst(dy + (sy1 - sy0) / pxPerCss);
+    ctx.drawImage(bm, sx0, sy0, sx1 - sx0, sy1 - sy0, dx0, dy0, dx1 - dx0, dy1 - dy0);
+    paintedBottom = Math.max(paintedBottom, dy1);
   };
-  return { canvas, draw };
+  // Drops rows at the bottom that no frame reached, so the image never ends in a blank strip.
+  const finish = () => {
+    if (paintedBottom <= 0 || paintedBottom >= canvas.height) return canvas;
+    const trimmed = new OffscreenCanvas(canvas.width, paintedBottom);
+    trimmed.getContext('2d').drawImage(canvas, 0, 0);
+    return trimmed;
+  };
+  return { draw, finish };
 }
 
 /* ---------- Editor hand-off ---------- */
