@@ -211,7 +211,7 @@ async function captureFullPageInner(tab) {
   for (let p = 0; p + viewportHeight < scrollHeight; p += viewportHeight) positions.push(p);
   positions.push(Math.max(0, scrollHeight - viewportHeight));
 
-  const captures = [];
+  let stitch = null;
   try {
     for (let i = 0; i < positions.length; i++) {
       await setBadge(tab.id, `${Math.round((i / positions.length) * 100)}%`);
@@ -235,7 +235,11 @@ async function captureFullPageInner(tab) {
       await sleep(CAPTURE_INTERVAL_MS);
       const url = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
       const bm = await createImageBitmap(await (await fetch(url)).blob());
-      captures.push({ pos: actualY, bm });
+      // Each frame is drawn into the output and released at once, so memory stays at one frame.
+      if (!stitch) stitch = createStitchCanvas(bm.width, meta.viewportWidth, scrollHeight);
+      const dy = Math.round(actualY * stitch.pxPerCss * stitch.scaleDown);
+      stitch.ctx.drawImage(bm, 0, 0, bm.width, bm.height, 0, dy, Math.round(bm.width * stitch.scaleDown), Math.round(bm.height * stitch.scaleDown));
+      bm.close();
     }
   } finally {
     await runInTab(tab, () => {
@@ -254,19 +258,15 @@ async function captureFullPageInner(tab) {
 
   notifyPopup({ type: 'CAPTURE_PROGRESS', done: positions.length, total: positions.length });
 
-  const frameW = captures[0].bm.width;
-  const pxPerCss = frameW / meta.viewportWidth;
+  await openEditor(await blobToDataUrl(await stitch.canvas.convertToBlob({ type: 'image/png' })));
+}
+
+function createStitchCanvas(frameW, viewportWidth, scrollHeight) {
+  const pxPerCss = frameW / viewportWidth;
   const naturalH = Math.round(scrollHeight * pxPerCss);
   const scaleDown = Math.min(1, MAX_CANVAS_DIM / naturalH, MAX_CANVAS_DIM / frameW);
-  const outW = Math.round(frameW * scaleDown);
-  const outH = Math.round(naturalH * scaleDown);
-  const canvas = new OffscreenCanvas(outW, outH);
-  const ctx = canvas.getContext('2d');
-  for (const cap of captures) {
-    const dy = Math.round(cap.pos * pxPerCss * scaleDown);
-    ctx.drawImage(cap.bm, 0, 0, cap.bm.width, cap.bm.height, 0, dy, Math.round(cap.bm.width * scaleDown), Math.round(cap.bm.height * scaleDown));
-  }
-  await openEditor(await blobToDataUrl(await canvas.convertToBlob({ type: 'image/png' })));
+  const canvas = new OffscreenCanvas(Math.round(frameW * scaleDown), Math.round(naturalH * scaleDown));
+  return { canvas, ctx: canvas.getContext('2d'), pxPerCss, scaleDown };
 }
 
 /* ---------- Editor hand-off ---------- */
