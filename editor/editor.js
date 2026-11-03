@@ -1369,7 +1369,8 @@ function bindUI() {
   area.addEventListener('pointerup', onPointerUp);
   area.addEventListener('pointercancel', onPointerUp);
   area.addEventListener('dblclick', e => {
-    if (state.tool !== 'select' || !state.image) return;
+    // A double-click inside the open text editor selects a word; it must not reopen the editor.
+    if (state.tool !== 'select' || !state.image || e.target === textInput || state.textPending) return;
     const hit = hitTestShape(getPos(e), true);
     if (hit) { state.selected = null; openTextInput(null, hit); }
   });
