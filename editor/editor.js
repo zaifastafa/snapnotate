@@ -1519,7 +1519,10 @@ const CODE_KEYS = { BracketLeft: '[', BracketRight: ']', Equal: '=', Minus: '-',
 
 function shortcutKey(e) {
   const typed = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-  if (/^[a-z0-9[\]=+\-_]$/.test(typed)) return typed;
+  // ASCII characters (including symbols such as ";" on Colemak or Dvorak) and named keys are
+  // used as typed. Only a non-Latin character or an unknown key falls back to the key position.
+  const nonLatin = (typed.length === 1 && typed.charCodeAt(0) > 127) || typed === 'Dead' || typed === 'Unidentified';
+  if (!nonLatin) return typed;
   if (/^Key[A-Z]$/.test(e.code)) return e.code.slice(3).toLowerCase();
   if (/^(Digit|Numpad)[0-9]$/.test(e.code)) return e.code.slice(-1);
   return CODE_KEYS[e.code] || typed;
@@ -1539,6 +1542,8 @@ function onKeyDown(e) {
   if (document.querySelector('dialog[open]')) return;
   if (e.target === textInput) return;
   if (isTypingTarget(e.target)) return;
+  // Keys that compose text (an IME, or AltGr, which Windows reports as Ctrl+Alt) are never shortcuts.
+  if (e.isComposing || e.key === 'Process' || e.getModifierState('AltGraph') || (e.ctrlKey && e.altKey)) return;
   const mod = e.ctrlKey || e.metaKey;
   const key = shortcutKey(e);
 
