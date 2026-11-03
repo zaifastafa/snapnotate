@@ -64,8 +64,8 @@ const state = {
 };
 
 let dragShape = null;
-let dragOffset = null;
-let dragStart = null;
+let dragLast = null;
+let dragTotal = null;
 const measureCtx = document.createElement('canvas').getContext('2d');
 
 const MIN_ZOOM = 0.1;
@@ -147,7 +147,7 @@ function updateMeta() {
   meta.textContent = `${canvas.width} x ${canvas.height} px - ${(state.baseScale * 100).toFixed(0)}% view`;
 }
 
-const ANNOTATION_TOOLS = new Set(['pen', 'highlighter', 'line', 'arrow', 'rect', 'ellipse', 'text', 'blur']);
+const ANNOTATION_TOOLS = new Set(['pen', 'highlighter', 'line', 'arrow', 'rect', 'rect-fill', 'ellipse', 'ellipse-fill', 'text', 'blur']);
 
 function isAnnotationTool(tool) {
   return ANNOTATION_TOOLS.has(tool);
@@ -202,9 +202,14 @@ function setZoom(nextZoom, anchorClientX, anchorClientY) {
 function render() {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(state.image, 0, 0);
-  for (const s of state.shapes) drawShape(ctx, s);
+  drawAllShapes(ctx);
   if (state.active) drawShape(ctx, state.active);
   if (state.cropRect) drawCropOverlay();
+}
+
+function drawAllShapes(c) {
+  for (const s of state.shapes) if (s.type !== 'text') drawShape(c, s);
+  for (const s of state.shapes) if (s.type === 'text') drawShape(c, s);
 }
 
 function drawShape(c, s) {
@@ -229,12 +234,14 @@ function drawShape(c, s) {
     drawArrow(c, s.x1, s.y1, s.x2, s.y2, s.width);
   } else if (s.type === 'rect') {
     const { x, y, w, h } = norm(s);
-    c.strokeRect(x, y, w, h);
+    if (s.fill) c.fillRect(x, y, w, h);
+    else c.strokeRect(x, y, w, h);
   } else if (s.type === 'ellipse') {
     const { x, y, w, h } = norm(s);
     c.beginPath();
     c.ellipse(x + w / 2, y + h / 2, Math.max(0.5, w / 2), Math.max(0.5, h / 2), 0, 0, Math.PI * 2);
-    c.stroke();
+    if (s.fill) c.fill();
+    else c.stroke();
   } else if (s.type === 'text') {
     c.font = `${s.size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
     c.textBaseline = 'top';
@@ -369,13 +376,13 @@ canvas.addEventListener('pointerdown', (e) => {
   if (state.tool === 'crop') return;
   if (state.tool === 'select') {
     const p = getPos(e);
-    const s = hitTestText(p);
+    const s = hitTestShape(p);
     if (!s) return;
     drawing = true;
     canvas.setPointerCapture(e.pointerId);
     dragShape = s;
-    dragOffset = { x: p.x - s.x, y: p.y - s.y };
-    dragStart = { x: s.x, y: s.y };
+    dragLast = { x: p.x, y: p.y };
+    dragTotal = { dx: 0, dy: 0 };
     canvas.style.cursor = 'grabbing';
     return;
   }
@@ -390,8 +397,10 @@ canvas.addEventListener('pointerdown', (e) => {
     state.active = { type: state.tool, color: state.color, width: state.width, points: [p] };
   } else if (state.tool === 'line' || state.tool === 'arrow') {
     state.active = { type: state.tool, color: state.color, width: state.width, x1: p.x, y1: p.y, x2: p.x, y2: p.y };
-  } else if (state.tool === 'rect' || state.tool === 'ellipse') {
-    state.active = { type: state.tool, color: state.color, width: state.width, x: p.x, y: p.y, w: 0, h: 0 };
+  } else if (state.tool === 'rect' || state.tool === 'rect-fill') {
+    state.active = { type: 'rect', color: state.color, width: state.width, x: p.x, y: p.y, w: 0, h: 0, fill: state.tool === 'rect-fill' };
+  } else if (state.tool === 'ellipse' || state.tool === 'ellipse-fill') {
+    state.active = { type: 'ellipse', color: state.color, width: state.width, x: p.x, y: p.y, w: 0, h: 0, fill: state.tool === 'ellipse-fill' };
   } else if (state.tool === 'blur') {
     state.active = { type: 'blur', color: '#000', width: 1, x: p.x, y: p.y, w: 0, h: 0, radius: state.blurAmt };
   }
@@ -400,15 +409,19 @@ canvas.addEventListener('pointerdown', (e) => {
 canvas.addEventListener('pointermove', (e) => {
   if (!drawing && state.tool === 'select') {
     const p = getPos(e);
-    const hit = hitTestText(p);
+    const hit = hitTestShape(p);
     canvas.style.cursor = hit ? 'grab' : '';
     return;
   }
   if (!drawing) return;
   const p = getPos(e);
   if (dragShape) {
-    dragShape.x = p.x - dragOffset.x;
-    dragShape.y = p.y - dragOffset.y;
+    const dx = p.x - dragLast.x;
+    const dy = p.y - dragLast.y;
+    dragLast = { x: p.x, y: p.y };
+    dragTotal.dx += dx;
+    dragTotal.dy += dy;
+    translateShape(dragShape, dx, dy);
     render();
     return;
   }
@@ -424,18 +437,18 @@ canvas.addEventListener('pointerup', () => {
   if (!drawing) return;
   drawing = false;
   if (dragShape) {
-    if (dragShape.x !== dragStart.x || dragShape.y !== dragStart.y) {
+    if (dragTotal.dx !== 0 || dragTotal.dy !== 0) {
       state.history.push({
         kind: 'move',
         shape: dragShape,
-        fromX: dragStart.x, fromY: dragStart.y,
-        toX: dragShape.x, toY: dragShape.y
+        dx: dragTotal.dx,
+        dy: dragTotal.dy
       });
       state.redo = [];
     }
     dragShape = null;
-    dragOffset = null;
-    dragStart = null;
+    dragLast = null;
+    dragTotal = null;
     canvas.style.cursor = '';
     render();
     return;
@@ -472,17 +485,71 @@ function textBounds(s) {
   return { x: s.x, y: s.y, w: Math.max(maxW, 8), h: Math.max(lines.length * lineH, s.size) };
 }
 
-function hitTestText(p) {
+function hitTestShape(p) {
   for (let i = state.shapes.length - 1; i >= 0; i--) {
     const s = state.shapes[i];
-    if (s.type !== 'text') continue;
-    const b = textBounds(s);
-    const pad = 4;
-    if (p.x >= b.x - pad && p.x <= b.x + b.w + pad && p.y >= b.y - pad && p.y <= b.y + b.h + pad) {
-      return s;
-    }
+    if (s.type === 'text' && shapeContains(s, p)) return s;
+  }
+  for (let i = state.shapes.length - 1; i >= 0; i--) {
+    const s = state.shapes[i];
+    if (s.type !== 'text' && shapeContains(s, p)) return s;
   }
   return null;
+}
+
+function shapeContains(s, p) {
+  if (s.type === 'text') {
+    const b = textBounds(s);
+    const pad = 4;
+    return p.x >= b.x - pad && p.x <= b.x + b.w + pad && p.y >= b.y - pad && p.y <= b.y + b.h + pad;
+  }
+  if (s.type === 'rect' || s.type === 'blur') {
+    const { x, y, w, h } = norm(s);
+    const pad = 2;
+    return p.x >= x - pad && p.x <= x + w + pad && p.y >= y - pad && p.y <= y + h + pad;
+  }
+  if (s.type === 'ellipse') {
+    const { x, y, w, h } = norm(s);
+    const rx = Math.max(0.5, w / 2);
+    const ry = Math.max(0.5, h / 2);
+    const dx = (p.x - (x + w / 2)) / rx;
+    const dy = (p.y - (y + h / 2)) / ry;
+    return dx * dx + dy * dy <= 1.05;
+  }
+  if (s.type === 'line' || s.type === 'arrow') {
+    return distanceToSegment(p, { x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }) <= Math.max(s.width, 4) + 2;
+  }
+  if (s.type === 'pen' || s.type === 'highlighter') {
+    const stroke = s.type === 'highlighter' ? s.width * 4 : s.width;
+    const tol = stroke / 2 + 4;
+    for (let i = 1; i < s.points.length; i++) {
+      if (distanceToSegment(p, s.points[i - 1], s.points[i]) <= tol) return true;
+    }
+    return false;
+  }
+  return false;
+}
+
+function distanceToSegment(p, a, b) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 0.0001) return Math.hypot(p.x - a.x, p.y - a.y);
+  let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+function translateShape(s, dx, dy) {
+  if (s.type === 'line' || s.type === 'arrow') {
+    s.x1 += dx; s.y1 += dy;
+    s.x2 += dx; s.y2 += dy;
+  } else if (s.type === 'pen' || s.type === 'highlighter') {
+    for (const pt of s.points) { pt.x += dx; pt.y += dy; }
+  } else {
+    s.x += dx;
+    s.y += dy;
+  }
 }
 
 function openTextInput(e) {
@@ -689,8 +756,7 @@ function undo() {
     const i = state.shapes.indexOf(op.shape);
     if (i !== -1) state.shapes.splice(i, 1);
   } else if (op.kind === 'move') {
-    op.shape.x = op.fromX;
-    op.shape.y = op.fromY;
+    translateShape(op.shape, -op.dx, -op.dy);
   } else if (op.kind === 'crop') {
     state.image = op.prevImage;
     state.shapes = op.prevShapes;
@@ -709,8 +775,7 @@ function redo() {
   if (op.kind === 'add') {
     if (!state.shapes.includes(op.shape)) state.shapes.push(op.shape);
   } else if (op.kind === 'move') {
-    op.shape.x = op.toX;
-    op.shape.y = op.toY;
+    translateShape(op.shape, op.dx, op.dy);
   } else if (op.kind === 'crop') {
     state.image = op.newImage;
     state.shapes = [];
@@ -733,7 +798,7 @@ function applyCrop() {
   baked.height = canvas.height;
   const bctx = baked.getContext('2d');
   bctx.drawImage(state.image, 0, 0);
-  for (const s of state.shapes) drawShape(bctx, s);
+  drawAllShapes(bctx);
 
   const cropped = document.createElement('canvas');
   cropped.width = Math.round(w);
@@ -813,7 +878,7 @@ function bakeFinal() {
   out.height = canvas.height;
   const octx = out.getContext('2d');
   octx.drawImage(state.image, 0, 0);
-  for (const s of state.shapes) drawShape(octx, s);
+  drawAllShapes(octx);
   return out;
 }
 
