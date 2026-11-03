@@ -3,7 +3,7 @@
   "name": "Snapnotate",
   "version": "0.2.0",
   "description": "Snap selected or full-page screenshots, annotate them, and export at full resolution.",
-  "permissions": ["activeTab", "storage", "unlimitedStorage", "scripting", "tabs", "downloads", "clipboardWrite"],
+  "permissions": ["activeTab", "unlimitedStorage", "scripting", "tabs", "clipboardWrite"],
   "host_permissions": ["<all_urls>"],
   "action": {
     "default_popup": "popup/popup.html",
