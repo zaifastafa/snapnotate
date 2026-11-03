@@ -659,10 +659,11 @@ function clearAnnotations() {
   const prevShapes = state.shapes.slice();
   state.shapes = [];
   state.selected = null;
-  pushHistory({ kind: 'clear', prevShapes });
+  const op = { kind: 'clear', prevShapes };
+  pushHistory(op);
   syncOptions();
   render();
-  toast('Annotations cleared', { action: { label: 'Undo', run: undo } });
+  toast('Annotations cleared', { undoOp: op });
 }
 
 /* ---------- Text ---------- */
@@ -997,7 +998,7 @@ function applyCrop() {
       pushHistory(op);
       setTool('select');
       render();
-      toast(`Cropped to ${w} × ${h} px`, { action: { label: 'Undo', run: undo } });
+      toast(`Cropped to ${w} × ${h} px`, { undoOp: op });
     };
     img.src = url;
   }, 'image/png');
@@ -1172,6 +1173,7 @@ function updateChrome() {
   $('undo').disabled = !state.history.length;
   $('redo').disabled = !state.redo.length;
   $('clear').disabled = !state.shapes.length;
+  refreshToastUndo();
   $('zoomValue').textContent = `${Math.round(state.scale * 100)}%`;
   $('meta').textContent = state.image ? `${canvas.width} × ${canvas.height}` : '';
 }
@@ -1186,14 +1188,18 @@ function toast(message, opts = {}) {
   const text = document.createElement('span');
   text.textContent = message;
   el.appendChild(text);
-  if (opts.action) {
+  if (opts.undoOp) {
     const btn = document.createElement('button');
-    btn.className = 'btn';
+    btn.className = 'btn toast-undo';
     btn.style.height = '26px';
     btn.style.padding = '0 10px';
     btn.style.marginLeft = '6px';
-    btn.textContent = opts.action.label;
-    btn.addEventListener('click', () => { opts.action.run(); dismiss(); });
+    btn.textContent = 'Undo';
+    btn.undoOp = opts.undoOp;
+    btn.addEventListener('click', () => {
+      if (state.history[state.history.length - 1] === opts.undoOp) undo();
+      dismiss();
+    });
     el.appendChild(btn);
   }
   host.appendChild(el);
@@ -1203,7 +1209,14 @@ function toast(message, opts = {}) {
     el.addEventListener('animationend', () => el.remove(), { once: true });
     setTimeout(() => el.remove(), 400);
   };
-  setTimeout(dismiss, opts.action ? 5000 : opts.error ? 4500 : 2600);
+  setTimeout(dismiss, opts.undoOp ? 5000 : opts.error ? 4500 : 2600);
+}
+
+// A toast's Undo applies only to the action it announced. Once any other history change
+// happens, that action is no longer the latest one, so the button is removed.
+function refreshToastUndo() {
+  const latest = state.history[state.history.length - 1];
+  document.querySelectorAll('.toast-undo').forEach(btn => { if (btn.undoOp !== latest) btn.remove(); });
 }
 
 function formatKeys(keys) {
