@@ -56,7 +56,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         await captureFullPage(tab);
         sendResponse({ ok: true });
       } else if (msg.type === 'REGION_SELECTED') {
-        await captureRegion(sender.tab, msg.rect, msg.dpr);
+        await captureRegion(sender.tab, msg.rect, msg.viewport, msg.dpr);
         sendResponse({ ok: true });
       }
     } catch (e) {
@@ -75,30 +75,28 @@ async function getActiveTab(sender) {
 
 async function startRegionCapture(tab) {
   if (!tab || !tab.id) return;
-  await chrome.scripting.insertCSS({
-    target: { tabId: tab.id },
-    files: ['content/region-selector.css']
-  });
   await chrome.scripting.executeScript({
     target: { tabId: tab.id },
     files: ['content/region-selector.js']
   });
 }
 
-async function captureRegion(tab, rect, dpr) {
-  await sleep(120);
+async function captureRegion(tab, rect, viewport, dpr) {
+  await sleep(60);
   const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
-  const cropped = await cropDataUrl(dataUrl, rect, dpr);
+  const cropped = await cropDataUrl(dataUrl, rect, viewport, dpr);
   await openEditor(cropped);
 }
 
-async function cropDataUrl(dataUrl, rect, dpr) {
+async function cropDataUrl(dataUrl, rect, viewport, dpr) {
   const blob = await (await fetch(dataUrl)).blob();
   const bitmap = await createImageBitmap(blob);
-  const sx = Math.round(rect.x * dpr);
-  const sy = Math.round(rect.y * dpr);
-  const sw = Math.round(rect.w * dpr);
-  const sh = Math.round(rect.h * dpr);
+  // Derive the scale from the screenshot itself so browser zoom levels crop correctly.
+  const scale = viewport && viewport.w ? bitmap.width / viewport.w : dpr;
+  const sx = Math.max(0, Math.round(rect.x * scale));
+  const sy = Math.max(0, Math.round(rect.y * scale));
+  const sw = Math.max(1, Math.min(bitmap.width - sx, Math.round(rect.w * scale)));
+  const sh = Math.max(1, Math.min(bitmap.height - sy, Math.round(rect.h * scale)));
   const canvas = new OffscreenCanvas(sw, sh);
   const ctx = canvas.getContext('2d');
   ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, sw, sh);

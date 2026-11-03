@@ -24,12 +24,6 @@
   "background": {
     "service_worker": "background.js"
   },
-  "web_accessible_resources": [
-    {
-      "resources": ["editor/editor.html", "content/region-selector.css"],
-      "matches": ["<all_urls>"]
-    }
-  ],
   "commands": {
     "capture-region": {
       "suggested_key": { "default": "Alt+Shift+S" },

@@ -56,7 +56,6 @@ jobs:
             manifest.json \
             background.js \
             content/region-selector.js \
-            content/region-selector.css \
             popup/popup.html \
             popup/popup.js \
             popup/popup.css \
