@@ -228,15 +228,20 @@ async function captureFullPageInner(tab) {
     window.__snapnotateFullPage = state;
     // Smooth scrolling would make each frame land mid-animation.
     doc.style.scrollBehavior = 'auto';
-    const pageHeight = Math.max(body ? body.scrollHeight : 0, doc.scrollHeight, body ? body.offsetHeight : 0, doc.offsetHeight);
+    const scrolling = document.scrollingElement || doc;
+    const pageHeight = scrolling.scrollHeight;
+    // overflow: hidden on html or body stops the window from scrolling, whatever the content height.
+    const hidden = (n) => n && getComputedStyle(n).overflowY === 'hidden';
+    const windowScrolls = pageHeight > window.innerHeight + 1 && !hidden(doc) && !hidden(body);
 
-    // App-style pages keep the document still and scroll an inner panel. When the document
-    // does not scroll, the largest scrollable element that fills a good part of the viewport is used.
+    // App-style pages keep the window still and scroll an inner panel (or the body itself).
+    // Then the largest scrollable element that covers a good part of the viewport is used.
     let scroller = null;
-    if (pageHeight <= window.innerHeight + 1) {
+    if (!windowScrolls) {
       let bestArea = 0;
-      for (const el of document.querySelectorAll('body *')) {
-        if (el.scrollHeight <= el.clientHeight + 1 || el.clientHeight < window.innerHeight * 0.3) continue;
+      for (const el of [body, ...document.querySelectorAll('body *')]) {
+        if (!el || el.scrollHeight <= el.clientHeight + 1) continue;
+        if (el.clientHeight < window.innerHeight * 0.3 || el.clientWidth < window.innerWidth * 0.4) continue;
         const overflow = getComputedStyle(el).overflowY;
         if (overflow !== 'auto' && overflow !== 'scroll' && overflow !== 'overlay') continue;
         const area = el.clientWidth * el.clientHeight;
