@@ -101,9 +101,6 @@ Snapnotate runs entirely inside Chrome. Captures land in IndexedDB on your own m
 <div align="center">
   Built by
   <a href="https://www.synhex.solutions">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="icons/synhex-logo-dark.svg">
-      <img src="icons/synhex-logo-light.svg" width="160" alt="synhex.solutions">
-    </picture>
+    <img src="icons/synhex-logo.svg" width="150" align="middle" alt="synhex.solutions">
   </a>
 </div>
