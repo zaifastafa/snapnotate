@@ -43,7 +43,7 @@ Tools sit in a rail on the left. A bar at the bottom shows only the settings for
 | <code>L</code> <code>A</code> | Line and arrow | One drag. Hold <code>Shift</code> to snap to 45 degree angles. |
 | <code>R</code> <code>O</code> | Rectangle and ellipse | Outline or filled, toggled with <code>F</code>. Hold <code>Shift</code> for a perfect square or circle. |
 | <code>T</code> | Text | Click to type in place. The box grows as you write. Click existing text to edit it. |
-| <code>B</code> | Pixelate or blur | Cover emails, names and tokens. Pixelate is the default because it can't be reversed the way a light blur sometimes can. |
+| <code>B</code> | Redact | Cover emails, names and tokens with a solid box. Pixelate and blur are there for looks: both can sometimes be reversed, so keep secrets under Solid. |
 | <code>C</code> | Crop | Drag a frame, then move it or pull its edges. <code>Enter</code> applies it. Undo brings the original capture back. |
 | <code>V</code> | Select | Click any annotation to move it, recolor it or resize its stroke. Arrow keys nudge, <code>Delete</code> removes, double-click edits text. |
 
@@ -56,7 +56,7 @@ The editor follows your system's light or dark theme. If you open it without a c
 1. Pin Snapnotate to the toolbar
 2. Hit <code>Alt</code> + <code>Shift</code> + <code>S</code> and drag a region (or click the icon and pick full page)
 3. The editor opens in a fresh tab with your capture loaded at full resolution
-4. Mark it up: an arrow, a blur over the email address, a quick note in red
+4. Mark it up: an arrow, a solid box over the email address, a quick note in red
 5. <code>Ctrl</code> + <code>S</code> to download a PNG, or click Copy to drop it on your clipboard
 
 ## Install

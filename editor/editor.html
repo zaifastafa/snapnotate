@@ -81,7 +81,7 @@
       <button data-tool="ellipse" data-tip="Ellipse" data-keys="O" aria-label="Ellipse"><svg><use href="#i-ellipse"/></svg></button>
       <button data-tool="text" data-tip="Text" data-keys="T" aria-label="Text"><svg><use href="#i-text"/></svg></button>
       <span class="rail-sep" role="separator"></span>
-      <button data-tool="blur" data-tip="Blur or pixelate" data-keys="B" aria-label="Blur or pixelate"><svg><use href="#i-blur"/></svg></button>
+      <button data-tool="blur" data-tip="Redact" data-keys="B" aria-label="Redact"><svg><use href="#i-blur"/></svg></button>
       <button data-tool="crop" data-tip="Crop" data-keys="C" aria-label="Crop"><svg><use href="#i-crop"/></svg></button>
     </div>
     <a class="rail-credit" href="https://www.synhex.solutions" target="_blank" rel="noopener noreferrer" data-tip="Built by synhex solutions" aria-label="Built by synhex solutions">
@@ -143,6 +143,7 @@
 
       <div class="opt" data-opt="blurMode">
         <div class="segmented segmented-text" role="radiogroup" aria-label="Redaction style">
+          <button role="radio" data-blur-mode="solid">Solid</button>
           <button role="radio" data-blur-mode="pixelate">Pixelate</button>
           <button role="radio" data-blur-mode="blur">Blur</button>
         </div>
@@ -150,9 +151,11 @@
 
       <label class="opt opt-range" data-opt="blurAmt">
         <span class="opt-label">Strength</span>
-        <input type="range" id="blurAmt" min="2" max="40" value="12">
+        <input type="range" id="blurAmt" min="8" max="40" value="12">
         <output id="blurVal">12</output>
       </label>
+
+      <p class="opt opt-hint" data-opt="blurWarning">Can be reversed. Use Solid for secrets.</p>
 
       <div class="opt" data-opt="delete">
         <button class="icon-btn icon-btn-danger" id="deleteSelected" data-tip="Delete" data-keys="Del" aria-label="Delete selected annotation"><svg><use href="#i-trash"/></svg></button>
@@ -200,7 +203,7 @@
             <div><dt>Rectangle</dt><dd><kbd>R</kbd></dd></div>
             <div><dt>Ellipse</dt><dd><kbd>O</kbd></dd></div>
             <div><dt>Text</dt><dd><kbd>T</kbd></dd></div>
-            <div><dt>Blur or pixelate</dt><dd><kbd>B</kbd></dd></div>
+            <div><dt>Redact</dt><dd><kbd>B</kbd></dd></div>
             <div><dt>Crop</dt><dd><kbd>C</kbd></dd></div>
           </dl>
         </section>

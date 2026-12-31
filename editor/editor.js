@@ -48,12 +48,13 @@ function deleteOwnCapture() {
   });
 }
 
-const DEFAULT_PREFS = { color: '#ef4444', width: 4, fontSize: 22, blurAmt: 12, blurMode: 'pixelate', fill: false };
+const DEFAULT_PREFS = { color: '#ef4444', width: 4, fontSize: 22, blurAmt: 12, blurMode: 'solid', fill: false };
 
 function loadPrefs() {
   try {
     const saved = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
-    return { ...DEFAULT_PREFS, ...saved };
+    // Pixelate and blur can be reversed, so every editor starts on the safe redaction style.
+    return { ...DEFAULT_PREFS, ...saved, blurMode: DEFAULT_PREFS.blurMode };
   } catch (_) {
     return { ...DEFAULT_PREFS };
   }
@@ -85,6 +86,8 @@ const state = {
 
 const MIN_SCALE = 0.05;
 const MAX_SCALE = 8;
+// Below this strength, pixelated or blurred text can stay readable. Same as the slider's min.
+const MIN_BLUR = 8;
 const STAGE_PAD_X = 80;
 const STAGE_PAD_Y = 144;
 const TEXT_FONT_FAMILY = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif';
@@ -390,7 +393,18 @@ function norm(s) {
 function drawRedaction(c, s) {
   const { x, y, w, h } = norm(s);
   if (w < 2 || h < 2) return;
-  const strength = s.radius || 12;
+  if (s.mode === 'solid') {
+    // Whole pixels only: a fractional edge would blend with the content under it.
+    const x0 = Math.floor(x), y0 = Math.floor(y);
+    c.fillStyle = '#111827';
+    c.fillRect(x0, y0, Math.ceil(x + w) - x0, Math.ceil(y + h) - y0);
+    return;
+  }
+  const strength = Math.max(MIN_BLUR, s.radius || 12);
+  // Pixelate and blur work on what is already drawn. Reading the original image instead would
+  // bring back content that an earlier annotation covers.
+  const source = c.canvas;
+  const average = averageColor(source, x, y, w, h);
   if (s.mode === 'pixelate') {
     const block = Math.max(3, Math.round(strength * 1.25));
     const small = document.createElement('canvas');
@@ -399,11 +413,14 @@ function drawRedaction(c, s) {
     const sctx = small.getContext('2d');
     // High quality makes the downscale average each block instead of sampling a few pixels.
     sctx.imageSmoothingQuality = 'high';
-    sctx.drawImage(state.image, x, y, w, h, 0, 0, small.width, small.height);
+    sctx.drawImage(source, x, y, w, h, 0, 0, small.width, small.height);
     c.imageSmoothingEnabled = false;
     c.beginPath();
     c.rect(x, y, w, h);
     c.clip();
+    // Blocks that reach past the image edge are partly transparent, so they need an opaque base.
+    c.fillStyle = average;
+    c.fillRect(x, y, w, h);
     c.drawImage(small, x, y, small.width * block, small.height * block);
     return;
   }
@@ -418,9 +435,9 @@ function drawRedaction(c, s) {
   src.width = sw;
   src.height = sh;
   const sctx = src.getContext('2d');
-  sctx.fillStyle = averageColor(x, y, w, h);
+  sctx.fillStyle = average;
   sctx.fillRect(0, 0, sw, sh);
-  sctx.drawImage(state.image, -ox, -oy);
+  sctx.drawImage(source, -ox, -oy);
   const off = document.createElement('canvas');
   off.width = sw;
   off.height = sh;
@@ -430,17 +447,17 @@ function drawRedaction(c, s) {
   c.beginPath();
   c.rect(x, y, w, h);
   c.clip();
-  c.fillStyle = sctx.fillStyle;
+  c.fillStyle = average;
   c.fillRect(x, y, w, h);
   c.drawImage(off, ox, oy);
 }
 
-function averageColor(x, y, w, h) {
+function averageColor(source, x, y, w, h) {
   const one = document.createElement('canvas');
   one.width = one.height = 1;
   const octx = one.getContext('2d');
   octx.imageSmoothingQuality = 'high';
-  octx.drawImage(state.image, x, y, w, h, 0, 0, 1, 1);
+  octx.drawImage(source, x, y, w, h, 0, 0, 1, 1);
   const [r, g, b] = octx.getImageData(0, 0, 1, 1).data;
   return `rgb(${r}, ${g}, ${b})`;
 }
@@ -1085,7 +1102,7 @@ function visibleOptions(target) {
     stroke: ['color', 'width'],
     shape: filled ? ['color', 'fill'] : ['color', 'fill', 'width'],
     text: ['color', 'fontSize'],
-    blur: ['blurMode', 'blurAmt']
+    blur: readOption(target, 'blurMode') === 'solid' ? ['blurMode'] : ['blurMode', 'blurAmt', 'blurWarning']
   }[target.kind] || ['hint'];
   return target.shape ? [...list, 'delete'] : list;
 }
@@ -1174,8 +1191,8 @@ function adjustSize(dir) {
   if (target.kind === 'text') {
     const cur = readOption(target, 'fontSize');
     setOption('fontSize', clamp(cur + dir * Math.max(1, Math.round(cur * 0.1)), 8, 160), true);
-  } else if (target.kind === 'blur') {
-    setOption('blurAmt', clamp(readOption(target, 'blurAmt') + dir, 2, 40), true);
+  } else if (target.kind === 'blur' && readOption(target, 'blurMode') !== 'solid') {
+    setOption('blurAmt', clamp(readOption(target, 'blurAmt') + dir, MIN_BLUR, 40), true);
   } else if (target.kind === 'stroke' || target.kind === 'shape') {
     setOption('width', clamp(readOption(target, 'width') + dir, 1, 40), true);
   } else {
