@@ -49,12 +49,16 @@ function deleteOwnCapture() {
 }
 
 const DEFAULT_PREFS = { color: '#ef4444', width: 4, fontSize: 22, blurAmt: 12, blurMode: 'solid', fill: false };
+// Below this strength, pixelated or blurred text can stay readable. Same as the slider's min.
+const MIN_BLUR = 8;
 
 function loadPrefs() {
   try {
-    const saved = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
+    const prefs = { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') };
+    prefs.blurAmt = Math.max(MIN_BLUR, prefs.blurAmt);
     // Pixelate and blur can be reversed, so every editor starts on the safe redaction style.
-    return { ...DEFAULT_PREFS, ...saved, blurMode: DEFAULT_PREFS.blurMode };
+    prefs.blurMode = DEFAULT_PREFS.blurMode;
+    return prefs;
   } catch (_) {
     return { ...DEFAULT_PREFS };
   }
@@ -86,8 +90,6 @@ const state = {
 
 const MIN_SCALE = 0.05;
 const MAX_SCALE = 8;
-// Below this strength, pixelated or blurred text can stay readable. Same as the slider's min.
-const MIN_BLUR = 8;
 const STAGE_PAD_X = 80;
 const STAGE_PAD_Y = 144;
 const TEXT_FONT_FAMILY = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif';
@@ -402,9 +404,10 @@ function drawRedaction(c, s) {
     return;
   }
   const strength = Math.max(MIN_BLUR, s.radius || 12);
-  // Pixelate and blur work on what is already drawn. Reading the original image instead would
-  // bring back content that an earlier annotation covers.
-  const source = c.canvas;
+  // Over an earlier annotation, pixelate and blur work on what is already drawn: the original
+  // image would bring back content that the annotation covers. Elsewhere they read the original,
+  // because reading the output canvas is slow on large captures.
+  const source = touchesEarlierShape(s, strength * 2) ? c.canvas : state.image;
   const average = averageColor(source, x, y, w, h);
   if (s.mode === 'pixelate') {
     const block = Math.max(3, Math.round(strength * 1.25));
@@ -451,6 +454,18 @@ function drawRedaction(c, s) {
   c.fillStyle = average;
   c.fillRect(x, y, w, h);
   c.drawImage(off, ox, oy);
+}
+
+// Text is drawn last, so it is never under a redaction. A shape being drawn is not in the list yet.
+function touchesEarlierShape(s, margin) {
+  const a = norm(s);
+  const index = state.shapes.indexOf(s);
+  return state.shapes.slice(0, index < 0 ? undefined : index).some(o => {
+    if (o.type === 'text') return false;
+    const b = shapeBounds(o);
+    const m = margin + (o.width || 0);
+    return a.x < b.x + b.w + m && b.x < a.x + a.w + m && a.y < b.y + b.h + m && b.y < a.y + a.h + m;
+  });
 }
 
 function averageColor(source, x, y, w, h) {
