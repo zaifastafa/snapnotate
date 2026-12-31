@@ -23,7 +23,7 @@
       .selection {
         position: absolute; display: none; pointer-events: none;
         outline: 1.5px solid #ffffff; outline-offset: 0;
-        box-shadow: 0 0 0 100000px rgba(8, 10, 12, 0.42), 0 0 0 3px rgba(45, 212, 191, 0.55);
+        box-shadow: 0 0 0 100000px rgba(8, 10, 12, 0.42), 0 0 0 3px rgba(94, 234, 212, 0.55);
       }
       .overlay.has-selection .dim { display: none; }
       .hint {
