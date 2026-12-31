@@ -5,6 +5,9 @@ const IDB_KEY = 'current';
 // Chrome allows about two captureVisibleTab calls per second.
 const CAPTURE_INTERVAL_MS = 550;
 const MAX_CANVAS_DIM = 16384;
+// The page decides its own height, so a full-page capture stops after this many screens (about a minute).
+const MAX_FRAMES = 100;
+const EDITOR_URL = chrome.runtime.getURL('editor/editor.html');
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -93,6 +96,28 @@ chrome.runtime.onStartup.addListener(async () => {
   tx.oncomplete = tx.onerror = () => db.close();
 });
 
+// Disabling or reloading the extension closes its editor tabs without an onRemoved event, so each
+// start of this worker removes a capture that no editor tab shows. A capture younger than a
+// minute is kept: its editor tab may still be opening.
+async function sweepOrphanedCapture() {
+  if ((await chrome.tabs.query({ url: EDITOR_URL })).length) return;
+  const db = await openDb();
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      const store = tx.objectStore(IDB_STORE);
+      const req = store.get(IDB_KEY);
+      req.onsuccess = () => { if (req.result && Date.now() - req.result.ts > 60000) store.delete(IDB_KEY); };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+    });
+  } finally {
+    db.close();
+  }
+}
+sweepOrphanedCapture().catch(e => console.error('snapnotate sweep failed', e));
+
 /* ---------- Restricted pages ---------- */
 
 const RESTRICTED_MESSAGE = 'Chrome does not allow extensions to capture this page. Open a regular website and try again.';
@@ -163,6 +188,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse({ ok: true });
     } catch (e) {
       console.error('snapnotate background error', e);
+      // The region selector is gone by now, so the toolbar icon reports the failure.
+      if (msg.type === 'REGION_SELECTED') await flashError(sender.tab, friendlyError(e));
       sendResponse({ ok: false, error: friendlyError(e) });
     }
   })();
@@ -182,10 +209,25 @@ function assertCapturable(tab) {
 
 /* ---------- Visible and region ---------- */
 
+// captureVisibleTab photographs whichever tab is active in the window. Checking before and after
+// keeps another tab's content out of the image when the user switches tabs during a capture.
+async function screenshotTab(tab) {
+  await assertStillActive(tab);
+  const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+  await assertStillActive(tab);
+  return dataUrl;
+}
+
+async function assertStillActive(tab) {
+  const now = await chrome.tabs.get(tab.id).catch(() => null);
+  if (!now || !now.active || now.windowId !== tab.windowId) {
+    throw new Error('The capture stopped because another tab came to the front. Keep the tab open until it finishes.');
+  }
+}
+
 async function captureVisible(tab) {
   assertCapturable(tab);
-  const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
-  await openEditor(dataUrl);
+  await openEditor(await screenshotTab(tab));
 }
 
 async function startRegionCapture(tab) {
@@ -198,7 +240,7 @@ async function startRegionCapture(tab) {
 
 async function captureRegion(tab, rect, viewport, dpr) {
   await sleep(60);
-  const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+  const dataUrl = await screenshotTab(tab);
   const cropped = await cropDataUrl(dataUrl, rect, viewport, dpr);
   await openEditor(cropped);
 }
@@ -218,6 +260,8 @@ async function cropDataUrl(dataUrl, rect, viewport, dpr) {
 }
 
 /* ---------- Full page ---------- */
+
+const PAGE_CHANGED_MESSAGE = 'The page reloaded or changed during the capture. Try again.';
 
 let fullPageBusy = false;
 
@@ -309,11 +353,14 @@ async function captureFullPageInner(tab) {
     };
   });
 
-  const { scrollHeight, viewportHeight } = meta;
+  const { viewportHeight } = meta;
   const view = meta.mode === 'element' ? meta.clientHeight : viewportHeight;
   // Frames overlap by 1 CSS px. The reported viewport height is rounded and can exceed what
   // the screenshot shows by a fraction of a pixel, which would otherwise leave gaps.
   const step = Math.max(1, view - 1);
+  const scrollHeight = Math.min(meta.scrollHeight, view + step * (MAX_FRAMES - 1));
+  const notice = scrollHeight < meta.scrollHeight
+    ? `This page is very long. Only the first ${MAX_FRAMES} screens were captured.` : undefined;
   const positions = [];
   for (let p = 0; p + view < scrollHeight; p += step) positions.push(p);
   positions.push(Math.max(0, scrollHeight - view));
@@ -328,8 +375,9 @@ async function captureFullPageInner(tab) {
       notifyPopup({ type: 'CAPTURE_PROGRESS', done: i, total: positions.length });
       const [{ result: actualY }] = await runInTab(tab, (y, hideFixed) => {
         const state = window.__snapnotateFullPage;
+        if (!state) return null;
         // Fixed and sticky elements stay in the first frame and are hidden afterwards so they appear once.
-        if (hideFixed && state && !state.hiddenApplied) {
+        if (hideFixed && !state.hiddenApplied) {
           state.hiddenApplied = true;
           for (const el of document.querySelectorAll('body *')) {
             // The scrolling panel and its containers must stay visible, even when fixed.
@@ -348,8 +396,9 @@ async function captureFullPageInner(tab) {
         window.scrollTo({ left: 0, top: y, behavior: 'instant' });
         return window.scrollY;
       }, [positions[i], i > 0]);
+      if (actualY == null) throw new Error(PAGE_CHANGED_MESSAGE);
       await sleep(CAPTURE_INTERVAL_MS);
-      const url = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+      const url = await screenshotTab(tab);
       const bm = await createImageBitmap(await (await fetch(url)).blob());
       // Each frame is drawn into the output and released at once, so memory stays at one frame.
       if (!stitch) stitch = createStitchCanvas(bm.width, meta.viewportWidth, outputHeight, meta.background);
@@ -368,6 +417,9 @@ async function captureFullPageInner(tab) {
       }
       bm.close();
     }
+    // Each frame confirms that the previous one still showed the same document. This covers the last one.
+    const [{ result: samePage }] = await runInTab(tab, () => !!window.__snapnotateFullPage);
+    if (!samePage) throw new Error(PAGE_CHANGED_MESSAGE);
   } finally {
     await runInTab(tab, () => {
       const state = window.__snapnotateFullPage;
@@ -390,7 +442,7 @@ async function captureFullPageInner(tab) {
 
   notifyPopup({ type: 'CAPTURE_PROGRESS', done: positions.length, total: positions.length });
 
-  await openEditor(await blobToDataUrl(await stitch.finish().convertToBlob({ type: 'image/png' })));
+  await openEditor(await blobToDataUrl(await stitch.finish().convertToBlob({ type: 'image/png' })), notice);
 }
 
 // Output canvas for a full-page capture. draw() copies a rectangle of a frame, in CSS pixels,
@@ -438,20 +490,35 @@ async function openEditorWithError(errorMessage) {
   } catch (e) {
     console.error('snapnotate IDB error write failed', e);
   }
-  await chrome.tabs.create({ url: chrome.runtime.getURL('editor/editor.html') });
+  await openEditorTab();
 }
 
-async function openEditor(dataUrl) {
+async function openEditor(dataUrl, notice) {
   try {
     const blob = await (await fetch(dataUrl)).blob();
-    await idbPut(IDB_KEY, { blob, ts: Date.now() });
+    await idbPut(IDB_KEY, { blob, ts: Date.now(), notice });
   } catch (e) {
     console.error('snapnotate IDB write failed', e);
     try {
       await idbPut(IDB_KEY, { error: `Could not save the capture (${(e && e.message) || e}).`, ts: Date.now() });
     } catch (_) {}
   }
-  await chrome.tabs.create({ url: chrome.runtime.getURL('editor/editor.html') });
+  await openEditorTab();
+}
+
+// Gives the stored capture to the new editor tab right away, so closing the tab before the
+// editor has loaded still deletes it. An unowned capture has tabId undefined.
+async function openEditorTab() {
+  let tab;
+  try {
+    tab = await chrome.tabs.create({ url: EDITOR_URL });
+  } catch (e) {
+    await idbDeleteIfOwnedBy(undefined);
+    throw e;
+  }
+  await idbTransferOwner(undefined, tab.id);
+  const open = await chrome.tabs.get(tab.id).catch(() => null);
+  if (!open) await idbDeleteIfOwnedBy(tab.id);
 }
 
 function blobToDataUrl(blob) {

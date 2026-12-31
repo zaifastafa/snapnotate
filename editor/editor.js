@@ -140,6 +140,7 @@ async function init() {
   claimCapture(data.ts);
   try {
     await loadImageBlob(data.blob);
+    if (data.notice) toast(data.notice);
   } catch (_) {
     showEmpty('Could not load the capture', 'The saved screenshot is damaged. Take it again, or paste an image here.', true);
   }
