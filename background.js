@@ -37,35 +37,27 @@ async function idbPut(key, value) {
 
 // Deletes the stored capture only if it belongs to the given editor tab. The read and the
 // delete share one transaction, so a newer capture owned by another tab is never removed.
-async function idbDeleteIfOwnedBy(tabId) {
-  const db = await openDb();
-  try {
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction(IDB_STORE, 'readwrite');
-      const store = tx.objectStore(IDB_STORE);
-      const req = store.get(IDB_KEY);
-      req.onsuccess = () => { if (req.result && req.result.tabId === tabId) store.delete(IDB_KEY); };
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
-    });
-  } finally {
-    db.close();
-  }
+function idbDeleteIfOwnedBy(tabId) {
+  return idbWithCapture((capture, store) => { if (capture.tabId === tabId) store.delete(IDB_KEY); });
 }
 
 // Moves ownership of the stored capture to a new tab id, in one transaction.
-async function idbTransferOwner(fromTabId, toTabId) {
+function idbTransferOwner(fromTabId, toTabId) {
+  return idbWithCapture((capture, store) => {
+    if (capture.tabId === fromTabId) store.put({ ...capture, tabId: toTabId }, IDB_KEY);
+  });
+}
+
+// Runs fn(capture, store) inside one transaction if a capture is stored. Resolves with the capture.
+async function idbWithCapture(fn) {
   const db = await openDb();
   try {
-    await new Promise((resolve, reject) => {
+    return await new Promise((resolve, reject) => {
       const tx = db.transaction(IDB_STORE, 'readwrite');
       const store = tx.objectStore(IDB_STORE);
       const req = store.get(IDB_KEY);
-      req.onsuccess = () => {
-        if (req.result && req.result.tabId === fromTabId) store.put({ ...req.result, tabId: toTabId }, IDB_KEY);
-      };
-      tx.oncomplete = () => resolve();
+      req.onsuccess = () => { if (req.result) fn(req.result, store); };
+      tx.oncomplete = () => resolve(req.result);
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
     });
@@ -97,24 +89,15 @@ chrome.runtime.onStartup.addListener(async () => {
 });
 
 // Disabling or reloading the extension closes its editor tabs without an onRemoved event, so each
-// start of this worker removes a capture that no editor tab shows. A capture younger than a
-// minute is kept: its editor tab may still be opening.
+// start of this worker removes a capture whose tab is gone. The owner may have left the editor
+// page and can still come back to it. Any open editor tab also keeps the capture, because a tab
+// that Chrome just replaced has a new id. A capture younger than a minute may still be opening.
 async function sweepOrphanedCapture() {
+  const capture = await idbWithCapture(() => {});
+  if (!capture || Date.now() - capture.ts < 60000) return;
   if ((await chrome.tabs.query({ url: EDITOR_URL })).length) return;
-  const db = await openDb();
-  try {
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction(IDB_STORE, 'readwrite');
-      const store = tx.objectStore(IDB_STORE);
-      const req = store.get(IDB_KEY);
-      req.onsuccess = () => { if (req.result && Date.now() - req.result.ts > 60000) store.delete(IDB_KEY); };
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
-    });
-  } finally {
-    db.close();
-  }
+  if (capture.tabId != null && await chrome.tabs.get(capture.tabId).catch(() => null)) return;
+  await idbWithCapture((now, store) => { if (now.ts === capture.ts) store.delete(IDB_KEY); });
 }
 sweepOrphanedCapture().catch(e => console.error('snapnotate sweep failed', e));
 
@@ -188,8 +171,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse({ ok: true });
     } catch (e) {
       console.error('snapnotate background error', e);
-      // The region selector is gone by now, so the toolbar icon reports the failure.
-      if (msg.type === 'REGION_SELECTED') await flashError(sender.tab, friendlyError(e));
+      // The region selector is gone by now, so the toolbar icon reports the failure on the tab in front.
+      if (msg.type === 'REGION_SELECTED') {
+        const [front] = await chrome.tabs.query({ active: true, windowId: sender.tab.windowId }).catch(() => []);
+        await flashError(front, friendlyError(e));
+      }
       sendResponse({ ok: false, error: friendlyError(e) });
     }
   })();
@@ -513,12 +499,17 @@ async function openEditorTab() {
   try {
     tab = await chrome.tabs.create({ url: EDITOR_URL });
   } catch (e) {
-    await idbDeleteIfOwnedBy(undefined);
+    await idbDeleteIfOwnedBy(undefined).catch(() => {});
     throw e;
   }
-  await idbTransferOwner(undefined, tab.id);
-  const open = await chrome.tabs.get(tab.id).catch(() => null);
-  if (!open) await idbDeleteIfOwnedBy(tab.id);
+  // The editor is open at this point, so a storage error here must not count as a failed capture.
+  try {
+    await idbTransferOwner(undefined, tab.id);
+    const open = await chrome.tabs.get(tab.id).catch(() => null);
+    if (!open) await idbDeleteIfOwnedBy(tab.id);
+  } catch (e) {
+    console.error('snapnotate owner update failed', e);
+  }
 }
 
 function blobToDataUrl(blob) {
