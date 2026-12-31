@@ -27,7 +27,7 @@ A Chrome extension for taking screenshots and marking them up without leaving th
     </td>
     <td align="center" width="33%">
       <h3>Full page</h3>
-      <p>Scroll-and-stitch the whole document at native resolution. Fixed headers and sticky banners show up once at the top instead of repeating down the page. Web apps that scroll an inner panel (dashboards, mail, chat) get that panel stitched in full. The toolbar badge counts up while it works.</p>
+      <p>Scroll-and-stitch the whole document at native resolution. Fixed headers and sticky banners show up once at the top instead of repeating down the page. Web apps that scroll an inner panel (dashboards, mail, chat) get that panel stitched in full. The toolbar badge counts up while it works. Switching tabs stops the capture, and very long pages end after 100 screens.</p>
       <code>Alt</code> + <code>Shift</code> + <code>F</code>
     </td>
   </tr>
@@ -90,7 +90,7 @@ You can rebind the two capture shortcuts from the popup's "Change shortcuts" lin
 
 ## Privacy
 
-Snapnotate runs entirely inside Chrome. Captures land in IndexedDB on your own machine and get deleted as soon as you download, copy or discard them, or close the editor tab. Reloading the editor keeps the capture. There's no telemetry and no upload.
+Snapnotate runs entirely inside Chrome. Captures land in IndexedDB on your own machine and get deleted as soon as you download, copy or discard them, or close the editor tab. Reloading the editor keeps the capture. If you allow Snapnotate in incognito, those captures stay in the incognito session. There's no telemetry and no upload.
 
 ## License
 

@@ -5,6 +5,7 @@
   "description": "Snap selected or full-page screenshots, annotate them, and export at full resolution.",
   "permissions": ["activeTab", "unlimitedStorage", "scripting", "tabs", "clipboardWrite"],
   "host_permissions": ["<all_urls>"],
+  "incognito": "split",
   "action": {
     "default_popup": "popup/popup.html",
     "default_icon": {
