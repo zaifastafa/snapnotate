@@ -7,7 +7,6 @@
   --ink: #e9ebee;
   --ink-muted: #969ba4;
   --brand: #5eead4;
-  --brand-soft: rgba(94, 234, 212, 0.14);
   --warn-bg: rgba(242, 179, 65, 0.12);
   --warn-ink: #f2c46b;
   --danger-bg: rgba(242, 99, 99, 0.12);
@@ -25,7 +24,6 @@
     --ink: #1b1e22;
     --ink-muted: #646a73;
     --brand: #0f766e;
-    --brand-soft: rgba(15, 118, 110, 0.1);
     --warn-bg: #fff6e0;
     --warn-ink: #8a5a00;
     --danger-bg: #fdecec;
