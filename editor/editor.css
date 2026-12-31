@@ -500,7 +500,7 @@ body.is-empty #export { pointer-events: none; opacity: 0.35; }
   padding: 0;
   background: transparent;
   border: 0;
-  outline: 1.5px dashed var(--brand);
+  outline: 1.5px dashed #0d9488;
   outline-offset: 3px;
   resize: none;
   overflow: hidden;
@@ -508,7 +508,7 @@ body.is-empty #export { pointer-events: none; opacity: 0.35; }
   font-family: var(--font);
   line-height: 1.2;
   letter-spacing: 0;
-  caret-color: var(--brand);
+  caret-color: #0d9488;
   z-index: 5;
   min-width: 14px;
   min-height: 14px;
