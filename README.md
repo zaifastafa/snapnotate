@@ -2,9 +2,9 @@
   <img src="docs/screenshots/banner.png" alt="Snapnotate" width="100%">
 
   <p>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2dd4bf.svg" alt="MIT License"></a>
-    <img src="https://img.shields.io/badge/Chrome-Manifest%20V3-2dd4bf?logo=googlechrome&logoColor=white" alt="Chrome MV3">
-    <img src="https://img.shields.io/badge/captures-stay%20local-2dd4bf" alt="Captures stay local">
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-0d9488.svg" alt="MIT License"></a>
+    <img src="https://img.shields.io/badge/Chrome-Manifest%20V3-0d9488?logo=googlechrome&logoColor=white" alt="Chrome MV3">
+    <img src="https://img.shields.io/badge/captures-stay%20local-0d9488" alt="Captures stay local">
   </p>
 </div>
 
@@ -101,6 +101,9 @@ Snapnotate runs entirely inside Chrome. Captures land in IndexedDB on your own m
 <div align="center">
   Built by
   <a href="https://www.synhex.solutions">
-    <img src="icons/synhex-wordmark.png" width="160" alt="synhex.solutions">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="icons/synhex-logo-dark.svg">
+      <img src="icons/synhex-logo-light.svg" width="160" alt="synhex.solutions">
+    </picture>
   </a>
 </div>

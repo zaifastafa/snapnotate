@@ -457,7 +457,7 @@ function drawSelection(s) {
   ctx.lineWidth = 1.5 * px;
   ctx.strokeStyle = '#ffffff';
   ctx.strokeRect(b.x - pad, b.y - pad, b.w + pad * 2, b.h + pad * 2);
-  ctx.strokeStyle = '#14b8a6';
+  ctx.strokeStyle = '#0d9488';
   ctx.setLineDash([5 * px, 4 * px]);
   ctx.strokeRect(b.x - pad, b.y - pad, b.w + pad * 2, b.h + pad * 2);
   ctx.restore();
